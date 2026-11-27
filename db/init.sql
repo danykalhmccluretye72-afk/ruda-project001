@@ -184,3 +184,27 @@ ALTER TABLE crushing_lines ADD COLUMN IF NOT EXISTS bucket_weight_t numeric(10,3
 UPDATE crushing_lines l SET bucket_weight_t = o.bucket_weight_t
   FROM crushing_ops o
   WHERE o.id = l.op_id AND l.bucket_weight_t IS NULL;
+
+ALTER TABLE stockpiles ADD COLUMN IF NOT EXISTS bucket_weight_t numeric(10,3);
+ALTER TABLE ore_feeds ADD COLUMN IF NOT EXISTS feed_kind text NOT NULL DEFAULT 'process';
+ALTER TABLE ore_feeds ADD COLUMN IF NOT EXISTS crushing_op_id integer REFERENCES crushing_ops(id) ON DELETE CASCADE;
+ALTER TABLE crushing_ops ADD COLUMN IF NOT EXISTS source_kind text NOT NULL DEFAULT 'manual';
+CREATE INDEX IF NOT EXISTS ore_feeds_shift_kind_idx ON ore_feeds (shift_date, shift_no, feed_kind);
+
+CREATE TABLE IF NOT EXISTS crushing_plans (
+  id serial PRIMARY KEY,
+  shift_date date NOT NULL,
+  shift_no smallint NOT NULL,
+  stockpile_id integer NOT NULL REFERENCES stockpiles(id) ON DELETE CASCADE,
+  planned_t numeric(12,3) NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (shift_date, shift_no, stockpile_id)
+);
+
+CREATE TABLE IF NOT EXISTS crushing_plan_targets (
+  shift_date date NOT NULL,
+  shift_no smallint NOT NULL,
+  target_stockpile_id integer NOT NULL REFERENCES stockpiles(id) ON DELETE CASCADE,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (shift_date, shift_no)
+);
