@@ -38,7 +38,7 @@ export function CrushingForm({ stockpiles, loaders }: { stockpiles: Stockpile[];
 
   const loader = loaders.find((l) => String(l.id) === loaderId)
   const pileOf = (id: string) => stockpiles.find((s) => String(s.id) === id)
-  const weightOf = (id: string) => (loader ? bucketWeightFor(loader, pileOf(id)?.bulkDensity) : null)
+  const weightOf = (id: string) => (loader ? bucketWeightFor(loader, pileOf(id)) : null)
   const missingDensity = lines
     .filter((l) => l.sourceId && weightOf(l.sourceId) == null)
     .map((l) => pileOf(l.sourceId)?.name ?? '')

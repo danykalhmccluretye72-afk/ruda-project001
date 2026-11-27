@@ -4,6 +4,8 @@ import { db } from './db'
 import {
   crushingLines,
   crushingOps,
+  crushingPlans,
+  crushingPlanTargets,
   kirankanAdjustments,
   kirankanReceipts,
   kirankanShipments,
@@ -18,7 +20,8 @@ import {
   stockpiles,
 } from './db/schema'
 import { shiftBounds, type ShiftKey, type ShiftNo } from './shift'
-import type { LoaderBucket } from './bucket'
+import { parseBucketMode, type LoaderBucket } from './bucket'
+import { processingFeed } from './feed-kinds'
 
 export type Stockpile = {
   id: number
@@ -26,6 +29,7 @@ export type Stockpile = {
   initialTonnage: number
   auGrade: number
   bulkDensity: number | null
+  bucketWeightT: number | null
   isActive: boolean
   isHistorical: boolean
 }
@@ -50,6 +54,7 @@ export async function getStockpiles(
     initialTonnage: Number(r.initialTonnage),
     auGrade: Number(r.auGrade),
     bulkDensity: r.bulkDensity == null ? null : Number(r.bulkDensity),
+    bucketWeightT: r.bucketWeightT == null ? null : Number(r.bucketWeightT),
     isActive: r.isActive,
     isHistorical: r.isHistorical,
   }))
@@ -61,7 +66,7 @@ export function toLoader(r: typeof loaders.$inferSelect): Loader {
   return {
     id: r.id,
     name: r.name,
-    bucketMode: r.bucketMode === 'volume' ? 'volume' : 'weight',
+    bucketMode: parseBucketMode(r.bucketMode),
     bucketWeightT: Number(r.bucketWeightT),
     bucketVolumeM3: r.bucketVolumeM3 == null ? null : Number(r.bucketVolumeM3),
     isActive: r.isActive,
@@ -108,7 +113,7 @@ export async function getBalances(
         total: sql<string>`coalesce(sum(${oreFeeds.bucketCount} * ${oreFeeds.bucketWeightT}), 0)`,
       })
       .from(oreFeeds)
-      .where(until ? lt(oreFeeds.occurredAt, until) : undefined)
+      .where(and(processingFeed, until ? lt(oreFeeds.occurredAt, until) : undefined))
       .groupBy(oreFeeds.stockpileId),
     db
       .select({ stockpileId: crushingOps.targetStockpileId, total: crushLineTonnage })
@@ -303,7 +308,7 @@ const bucketsExpr = sql<string>`coalesce(sum(${oreFeeds.bucketCount}), 0)`
 const metalExpr = sql<string>`coalesce(sum(${oreFeeds.bucketCount} * ${oreFeeds.bucketWeightT} * ${oreFeeds.auGrade}), 0)`
 
 export async function getShiftFeedReport(key: ShiftKey): Promise<ShiftFeedReport> {
-  const where = and(eq(oreFeeds.shiftDate, key.date), eq(oreFeeds.shiftNo, key.shift))
+  const where = and(processingFeed, eq(oreFeeds.shiftDate, key.date), eq(oreFeeds.shiftNo, key.shift))
   const [byPile, byLoader] = await Promise.all([
     db
       .select({
@@ -371,7 +376,7 @@ export async function getShiftHistory(limit = 14): Promise<ShiftSummaryRow[]> {
         metal: metalExpr,
       })
       .from(oreFeeds)
-      .where(sql`${oreFeeds.shiftDate} is not null`)
+      .where(and(processingFeed, sql`${oreFeeds.shiftDate} is not null`))
       .groupBy(oreFeeds.shiftDate, oreFeeds.shiftNo)
       .orderBy(desc(oreFeeds.shiftDate), desc(oreFeeds.shiftNo))
       .limit(limit),
@@ -444,6 +449,7 @@ export async function getRecentFeeds(limit = 100) {
     .from(oreFeeds)
     .leftJoin(stockpiles, eq(stockpiles.id, oreFeeds.stockpileId))
     .leftJoin(loaders, eq(loaders.id, oreFeeds.loaderId))
+    .where(processingFeed)
     .orderBy(desc(oreFeeds.occurredAt), desc(oreFeeds.id))
     .limit(limit)
   return rows.map((r) => {
@@ -719,6 +725,7 @@ export type BlendRange = {
 /** Плановая и фактическая шихта по штабелям, отсуммированная за диапазон дат и выбранные смены */
 export async function getBlendRange(from: string, to: string, shifts: ShiftNo[]): Promise<BlendRange> {
   const feedWhere = and(
+    processingFeed,
     gte(oreFeeds.shiftDate, from),
     sql`${oreFeeds.shiftDate} <= ${to}`,
     inArray(oreFeeds.shiftNo, shifts),
@@ -791,6 +798,7 @@ export type LoaderShiftPlanRow = {
   name: string
   auGrade: number
   bulkDensity: number | null
+  bucketWeightT: number | null
   plannedT: number
   fedT: number
 }
@@ -805,7 +813,11 @@ export type LoaderShiftFeed = {
 
 /** Задание шихты на смену и фактическая подача ковшами (без дробления — это не подача). */
 export async function getLoaderShiftState(key: ShiftKey): Promise<{ rows: LoaderShiftPlanRow[]; recent: LoaderShiftFeed[] }> {
-  const shiftFilter = and(eq(oreFeeds.shiftDate, key.date), eq(oreFeeds.shiftNo, key.shift))
+  const shiftFilter = and(
+    eq(oreFeeds.feedKind, 'process'),
+    eq(oreFeeds.shiftDate, key.date),
+    eq(oreFeeds.shiftNo, key.shift),
+  )
   const [plans, fedTotals, recent] = await Promise.all([
     db
       .select({
@@ -814,6 +826,7 @@ export async function getLoaderShiftState(key: ShiftKey): Promise<{ rows: Loader
         name: stockpiles.name,
         auGrade: stockpiles.auGrade,
         bulkDensity: stockpiles.bulkDensity,
+        bucketWeightT: stockpiles.bucketWeightT,
       })
       .from(shiftPlans)
       .innerJoin(stockpiles, eq(stockpiles.id, shiftPlans.stockpileId))
@@ -848,10 +861,142 @@ export async function getLoaderShiftState(key: ShiftKey): Promise<{ rows: Loader
       name: p.name,
       auGrade: Number(p.auGrade),
       bulkDensity: p.bulkDensity == null ? null : Number(p.bulkDensity),
+      bucketWeightT: p.bucketWeightT == null ? null : Number(p.bucketWeightT),
       plannedT: Number(p.plannedT),
       fedT: fed.get(p.stockpileId) ?? 0,
     }))
     .filter((r) => r.plannedT > 0)
     .sort((a, b) => b.plannedT - a.plannedT || a.name.localeCompare(b.name, 'ru'))
   return { rows, recent: recent.map((r) => ({ ...r, occurredAt: r.occurredAt.toISOString() })) }
+}
+
+export type CrushingPlan = { targetId: number | null; plan: Map<number, number> }
+
+export async function getCrushingPlan(key: ShiftKey): Promise<CrushingPlan> {
+  const [rows, [target]] = await Promise.all([
+    db
+      .select({ stockpileId: crushingPlans.stockpileId, plannedT: crushingPlans.plannedT })
+      .from(crushingPlans)
+      .where(and(eq(crushingPlans.shiftDate, key.date), eq(crushingPlans.shiftNo, key.shift))),
+    db
+      .select({ id: crushingPlanTargets.targetStockpileId })
+      .from(crushingPlanTargets)
+      .where(and(eq(crushingPlanTargets.shiftDate, key.date), eq(crushingPlanTargets.shiftNo, key.shift))),
+  ])
+  return { targetId: target?.id ?? null, plan: new Map(rows.map((r) => [r.stockpileId, Number(r.plannedT)])) }
+}
+
+export type LoaderCrushingState = {
+  target: { id: number; name: string; bulkDensity: number | null; bucketWeightT: number | null } | null
+  rows: LoaderShiftPlanRow[]
+  coneT: number
+  coneBuckets: number
+  recent: { id: number; kind: string; stockpileName: string | null; occurredAt: string }[]
+}
+
+/** План дробления смены и факт пульта: подано в бункер по штабелям и снято с конуса. */
+export async function getLoaderCrushingState(key: ShiftKey): Promise<LoaderCrushingState> {
+  const shiftFilter = (kind: 'crush_feed' | 'cone_out') =>
+    and(eq(oreFeeds.feedKind, kind), eq(oreFeeds.shiftDate, key.date), eq(oreFeeds.shiftNo, key.shift))
+  const [plans, [target], fedTotals, [cone], recent] = await Promise.all([
+    db
+      .select({
+        stockpileId: crushingPlans.stockpileId,
+        plannedT: crushingPlans.plannedT,
+        name: stockpiles.name,
+        auGrade: stockpiles.auGrade,
+        bulkDensity: stockpiles.bulkDensity,
+        bucketWeightT: stockpiles.bucketWeightT,
+      })
+      .from(crushingPlans)
+      .innerJoin(stockpiles, eq(stockpiles.id, crushingPlans.stockpileId))
+      .where(and(eq(crushingPlans.shiftDate, key.date), eq(crushingPlans.shiftNo, key.shift))),
+    db
+      .select({
+        id: stockpiles.id,
+        name: stockpiles.name,
+        bulkDensity: stockpiles.bulkDensity,
+        bucketWeightT: stockpiles.bucketWeightT,
+      })
+      .from(crushingPlanTargets)
+      .innerJoin(stockpiles, eq(stockpiles.id, crushingPlanTargets.targetStockpileId))
+      .where(and(eq(crushingPlanTargets.shiftDate, key.date), eq(crushingPlanTargets.shiftNo, key.shift))),
+    db
+      .select({ stockpileId: oreFeeds.stockpileId, fedT: tonnageExpr })
+      .from(oreFeeds)
+      .where(shiftFilter('crush_feed'))
+      .groupBy(oreFeeds.stockpileId),
+    db.select({ tons: tonnageExpr, buckets: bucketsExpr }).from(oreFeeds).where(shiftFilter('cone_out')),
+    db
+      .select({
+        id: oreFeeds.id,
+        kind: oreFeeds.feedKind,
+        stockpileName: stockpiles.name,
+        occurredAt: oreFeeds.occurredAt,
+      })
+      .from(oreFeeds)
+      .leftJoin(stockpiles, eq(stockpiles.id, oreFeeds.stockpileId))
+      .where(
+        and(
+          inArray(oreFeeds.feedKind, ['crush_feed', 'cone_out']),
+          eq(oreFeeds.shiftDate, key.date),
+          eq(oreFeeds.shiftNo, key.shift),
+        ),
+      )
+      .orderBy(desc(oreFeeds.occurredAt), desc(oreFeeds.id))
+      .limit(5),
+  ])
+  const fed = new Map(fedTotals.map((r) => [r.stockpileId, Number(r.fedT)]))
+  const planned = new Map(plans.map((p) => [p.stockpileId, p]))
+  const rows: LoaderShiftPlanRow[] = plans
+    .filter((p) => Number(p.plannedT) > 0 || fed.has(p.stockpileId))
+    .map((p) => ({
+      stockpileId: p.stockpileId,
+      name: p.name,
+      auGrade: Number(p.auGrade),
+      bulkDensity: p.bulkDensity == null ? null : Number(p.bulkDensity),
+      bucketWeightT: p.bucketWeightT == null ? null : Number(p.bucketWeightT),
+      plannedT: Number(p.plannedT),
+      fedT: fed.get(p.stockpileId) ?? 0,
+    }))
+  // Подача со штабеля вне плана (через «Другой штабель») тоже должна быть видна.
+  const extraIds = [...fed.keys()].filter((id) => !planned.has(id))
+  if (extraIds.length > 0) {
+    const extra = await db
+      .select({
+        id: stockpiles.id,
+        name: stockpiles.name,
+        auGrade: stockpiles.auGrade,
+        bulkDensity: stockpiles.bulkDensity,
+        bucketWeightT: stockpiles.bucketWeightT,
+      })
+      .from(stockpiles)
+      .where(inArray(stockpiles.id, extraIds))
+    for (const p of extra) {
+      rows.push({
+        stockpileId: p.id,
+        name: p.name,
+        auGrade: Number(p.auGrade),
+        bulkDensity: p.bulkDensity == null ? null : Number(p.bulkDensity),
+        bucketWeightT: p.bucketWeightT == null ? null : Number(p.bucketWeightT),
+        plannedT: 0,
+        fedT: fed.get(p.id) ?? 0,
+      })
+    }
+  }
+  rows.sort((a, b) => b.plannedT - a.plannedT || a.name.localeCompare(b.name, 'ru'))
+  return {
+    target: target
+      ? {
+          id: target.id,
+          name: target.name,
+          bulkDensity: target.bulkDensity == null ? null : Number(target.bulkDensity),
+          bucketWeightT: target.bucketWeightT == null ? null : Number(target.bucketWeightT),
+        }
+      : null,
+    rows,
+    coneT: Number(cone?.tons ?? 0),
+    coneBuckets: Number(cone?.buckets ?? 0),
+    recent: recent.map((r) => ({ ...r, occurredAt: r.occurredAt.toISOString() })),
+  }
 }

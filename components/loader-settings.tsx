@@ -59,11 +59,12 @@ function LoaderDialog({ loader }: { loader?: Loader }) {
           </div>
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-2 text-sm font-medium">Настройка ковша</legend>
-            <div role="radiogroup" className="grid grid-cols-2 gap-1 rounded-md border border-border bg-muted p-1">
+            <div role="radiogroup" className="grid grid-cols-3 gap-1 rounded-md border border-border bg-muted p-1">
               {(
                 [
                   ['weight', 'По весу, т'],
                   ['volume', 'По объёму, м³'],
+                  ['pile', 'По штабелю'],
                 ] as const
               ).map(([value, label]) => (
                 <label
@@ -103,6 +104,11 @@ function LoaderDialog({ loader }: { loader?: Loader }) {
               />
               <p className="text-xs text-muted-foreground">Одинаковый вес ковша для всех штабелей.</p>
             </div>
+          ) : mode === 'pile' ? (
+            <p className="rounded-md border border-border bg-muted px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+              Вес ковша в тоннах берётся из настроек каждого штабеля. Для штабелей без заданного веса ковша запись
+              подачи будет недоступна.
+            </p>
           ) : (
             <div className="flex flex-col gap-2">
               <Label htmlFor="loader-volume">Объём ковша, м³</Label>
@@ -192,7 +198,9 @@ export function LoaderSettings({ loaders }: { loaders: Loader[] }) {
                   <TableCell className="text-right font-mono tabular-nums">
                     {l.bucketMode === 'volume'
                       ? `${formatTons(l.bucketVolumeM3 ?? 0)} м³`
-                      : `${formatTons(l.bucketWeightT)} т`}
+                      : l.bucketMode === 'pile'
+                        ? 'по штабелю'
+                        : `${formatTons(l.bucketWeightT)} т`}
                   </TableCell>
                   <TableCell>
                     <div className="flex justify-end gap-1">

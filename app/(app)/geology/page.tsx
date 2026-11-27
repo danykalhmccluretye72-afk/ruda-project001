@@ -4,7 +4,7 @@ import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, Table
 import { getBalances, getKirankanBalances } from '@/lib/queries'
 import { requireViewerPage } from '@/lib/session'
 import { getShift } from '@/lib/shift'
-import { formatTons } from '@/lib/utils'
+import { formatTons, toFixedSafe } from '@/lib/utils'
 
 export const metadata: Metadata = { title: 'Геология' }
 export const dynamic = 'force-dynamic'
@@ -40,7 +40,7 @@ function GradeTable({ title, rows }: { title: string; rows: Row[] }) {
                   <TableCell>{r.name}</TableCell>
                   <TableCell className="text-right font-mono">{formatTons(r.balance)}</TableCell>
                   <TableCell className="text-right font-mono">{r.auGrade.toFixed(2)}</TableCell>
-                  <TableCell className="text-right font-mono">{((Math.max(0, r.balance) * r.auGrade) / 1000).toFixed(2)}</TableCell>
+                  <TableCell className="text-right font-mono">{toFixedSafe((Math.max(0, r.balance) * r.auGrade) / 1000, 2)}</TableCell>
                 </TableRow>
               ))
             )}
@@ -50,7 +50,7 @@ function GradeTable({ title, rows }: { title: string; rows: Row[] }) {
               <TableCell className="font-semibold">Итого</TableCell>
               <TableCell className="text-right font-mono font-semibold">{formatTons(tons)}</TableCell>
               <TableCell className="text-right font-mono font-semibold">{tons > 0 ? (metal / tons).toFixed(2) : '—'}</TableCell>
-              <TableCell className="text-right font-mono font-semibold">{(metal / 1000).toFixed(2)}</TableCell>
+              <TableCell className="text-right font-mono font-semibold">{toFixedSafe(metal / 1000, 2)}</TableCell>
             </TableRow>
           </TableFooter>
         </Table>

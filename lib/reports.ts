@@ -1,6 +1,7 @@
 import 'server-only'
 import { and, asc, eq, gte, inArray, lt, lte, or, sql } from 'drizzle-orm'
 import { db } from './db'
+import { processingFeed } from './feed-kinds'
 import {
   crushingLines,
   crushingOps,
@@ -187,7 +188,14 @@ async function getPerevalJournal(ids: number[], names: Map<number, string>, star
       })
       .from(oreFeeds)
       .leftJoin(loaders, eq(loaders.id, oreFeeds.loaderId))
-      .where(and(gte(oreFeeds.occurredAt, start), lt(oreFeeds.occurredAt, end), inArray(oreFeeds.stockpileId, ids))),
+      .where(
+        and(
+          processingFeed,
+          gte(oreFeeds.occurredAt, start),
+          lt(oreFeeds.occurredAt, end),
+          inArray(oreFeeds.stockpileId, ids),
+        ),
+      ),
     db
       .select({
         id: crushingLines.id,

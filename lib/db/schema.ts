@@ -13,6 +13,8 @@ export const stockpiles = pgTable('stockpiles', {
   auGrade: numeric('au_grade', { precision: 10, scale: 3 }).notNull().default('0'),
   /** Насыпной вес, т/м³ — для погрузчиков с настройкой по объёму ковша */
   bulkDensity: numeric('bulk_density', { precision: 10, scale: 3 }),
+  /** Вес ковша, т — для погрузчиков с настройкой «вес ковша по штабелю» */
+  bucketWeightT: numeric('bucket_weight_t', { precision: 10, scale: 3 }),
   isActive: boolean('is_active').notNull().default(true),
   isHistorical: boolean('is_historical').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -51,6 +53,14 @@ export const oreFeeds = pgTable('ore_feeds', {
   auGrade: numeric('au_grade', { precision: 10, scale: 3 }).notNull().default('0'),
   shiftDate: date('shift_date'),
   shiftNo: smallint('shift_no'),
+  /**
+   * process       — подача в переработку;
+   * crush_feed    — пульт: ковш со штабеля в бункер дробилки (только учёт, на остатки не влияет);
+   * cone_out      — пульт: ковш с конуса на целевой штабель (только учёт, на остатки не влияет);
+   * crush_process — расчётная часть дроблёной руды, ушедшая в переработку (подано − снято с конуса).
+   */
+  feedKind: text('feed_kind').notNull().default('process'),
+  crushingOpId: integer('crushing_op_id'),
   note: text('note'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 })
@@ -64,6 +74,8 @@ export const crushingOps = pgTable('crushing_ops', {
   loaderId: integer('loader_id'),
   loader: text('loader'),
   bucketWeightT: numeric('bucket_weight_t', { precision: 10, scale: 3 }).notNull(),
+  /** manual — введено оператором; loader — рассчитано по съёму с конуса из пульта погрузчика */
+  sourceKind: text('source_kind').notNull().default('manual'),
   note: text('note'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 })
@@ -166,3 +178,23 @@ export const shiftPlans = pgTable(
   },
   (t) => [unique().on(t.shiftDate, t.shiftNo, t.stockpileId)],
 )
+
+export const crushingPlans = pgTable(
+  'crushing_plans',
+  {
+    id: serial('id').primaryKey(),
+    shiftDate: date('shift_date').notNull(),
+    shiftNo: smallint('shift_no').notNull(),
+    stockpileId: integer('stockpile_id').notNull(),
+    plannedT: numeric('planned_t', { precision: 12, scale: 3 }).notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [unique().on(t.shiftDate, t.shiftNo, t.stockpileId)],
+)
+
+export const crushingPlanTargets = pgTable('crushing_plan_targets', {
+  shiftDate: date('shift_date').notNull(),
+  shiftNo: smallint('shift_no').notNull(),
+  targetStockpileId: integer('target_stockpile_id').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})

@@ -1,3 +1,4 @@
+import { toFixedSafe } from '@/lib/utils'
 import { buildDailyReport, percent, type FeedTotals } from '@/lib/daily-report'
 import { canViewSurvey, normalizeRole } from '@/lib/roles'
 import { getSession } from '@/lib/session'
@@ -5,7 +6,7 @@ import { formatShiftDate, parseShiftKey } from '@/lib/shift'
 
 export const dynamic = 'force-dynamic'
 
-const num = (value: number, digits = 2) => value.toFixed(digits).replace('.', ',')
+const num = (value: number, digits = 2) => toFixedSafe(value, digits).replace('.', ',')
 const cell = (value: string) => `"${value.replace(/"/g, '""')}"`
 const pct = (t: FeedTotals) => {
   const p = percent(t.factT, t.planT)

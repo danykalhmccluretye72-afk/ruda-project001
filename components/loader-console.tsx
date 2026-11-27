@@ -1,7 +1,8 @@
 'use client'
 
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useEffect, useState, useTransition } from 'react'
+import { useEffect, useState, useTransition, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { ArrowRight, Check, RotateCcw } from 'lucide-react'
 import { recordBucket, undoLastBucket } from '@/app/loader-actions'
@@ -28,11 +29,13 @@ type Props = {
   currentId: number | null
   nextId: number | null
   previous: { name: string; occurredAt: string } | null
+  mode: 'process' | 'crush'
+  crushing?: ReactNode
 }
 
 const timeFmt = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Vladivostok' })
 
-export function LoaderConsole({ shiftLabel, loaders, loaderId, piles, currentId, nextId, previous }: Props) {
+export function LoaderConsole({ shiftLabel, loaders, loaderId, piles, currentId, nextId, previous, mode, crushing }: Props) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [showOther, setShowOther] = useState(false)
@@ -63,14 +66,14 @@ export function LoaderConsole({ shiftLabel, loaders, loaderId, piles, currentId,
     <div className="mx-auto flex w-full max-w-md flex-col gap-4">
       <header className="flex flex-col gap-3">
         <div className="flex items-baseline justify-between gap-2">
-          <h1 className="text-lg font-semibold">Задание шихты</h1>
+          <h1 className="text-lg font-semibold">{mode === 'crush' ? 'Дробление' : 'Задание шихты'}</h1>
           <p className="text-right text-xs text-muted-foreground">{shiftLabel}</p>
         </div>
         <label className="flex flex-col gap-1 text-sm">
           <span className="text-muted-foreground">Погрузчик</span>
           <select
             value={loaderId}
-            onChange={(e) => router.replace(`/loader?loader=${e.target.value}`)}
+            onChange={(e) => router.replace(`/loader?loader=${e.target.value}${mode === 'crush' ? '&mode=crush' : ''}`)}
             className="h-12 w-full rounded-md border border-input bg-background px-3 text-base"
           >
             {loaders.map((l) => (
@@ -80,9 +83,31 @@ export function LoaderConsole({ shiftLabel, loaders, loaderId, piles, currentId,
             ))}
           </select>
         </label>
+        <nav aria-label="Режим пульта" className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+          {(
+            [
+              ['process', 'Переработка'],
+              ['crush', 'Дробление'],
+            ] as const
+          ).map(([value, label]) => (
+            <Link
+              key={value}
+              href={`/loader?loader=${loaderId}${value === 'crush' ? '&mode=crush' : ''}`}
+              aria-current={mode === value ? 'page' : undefined}
+              className={cn(
+                'flex h-12 items-center justify-center rounded-md text-base font-medium text-muted-foreground transition-colors',
+                mode === value && 'bg-background text-foreground shadow-sm',
+              )}
+            >
+              {label}
+            </Link>
+          ))}
+        </nav>
       </header>
 
-      {piles.length === 0 ? (
+      {mode === 'crush' ? (
+        crushing
+      ) : piles.length === 0 ? (
         <p className="rounded-lg border border-border bg-card p-6 text-center text-muted-foreground">
           На текущую смену задание шихты не запланировано.
         </p>

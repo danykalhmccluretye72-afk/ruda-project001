@@ -7,6 +7,8 @@ import { db } from '@/lib/db'
 import {
   crushingLines,
   crushingOps,
+  crushingPlans,
+  crushingPlanTargets,
   loaders,
   oreFeeds,
   oreReceipts,
@@ -27,7 +29,7 @@ import {
 } from '@/lib/shift'
 import { assertOperator } from '@/lib/session'
 import { getBalances, toLoader } from '@/lib/queries'
-import { bucketWeightFor } from '@/lib/bucket'
+import { bucketWeightFor, parseBucketMode } from '@/lib/bucket'
 import { formatTons } from '@/lib/utils'
 
 export type ActionState = { ok: boolean; message: string } | null
@@ -72,7 +74,13 @@ function fail(error: z.ZodError): ActionState {
 
 async function getActiveStockpile(id: number) {
   const [pile] = await db
-    .select({ id: stockpiles.id, name: stockpiles.name, auGrade: stockpiles.auGrade, bulkDensity: stockpiles.bulkDensity })
+    .select({
+      id: stockpiles.id,
+      name: stockpiles.name,
+      auGrade: stockpiles.auGrade,
+      bulkDensity: stockpiles.bulkDensity,
+      bucketWeightT: stockpiles.bucketWeightT,
+    })
     .from(stockpiles)
     .where(and(eq(stockpiles.id, id), eq(stockpiles.isActive, true)))
   return pile ?? null
@@ -82,7 +90,14 @@ function densityOf(v: string | null) {
   return v == null ? null : Number(v)
 }
 
-function noDensityMessage(pileName: string, loaderName: string) {
+function pileBucketOf(pile: { bulkDensity: string | null; bucketWeightT: string | null }) {
+  return { bulkDensity: densityOf(pile.bulkDensity), bucketWeightT: densityOf(pile.bucketWeightT) }
+}
+
+function noDensityMessage(pileName: string, loaderName: string, mode?: string) {
+  if (mode === 'pile') {
+    return `У штабеля «${pileName}» не задан вес ковша, а погрузчик «${loaderName}» настроен на вес ковша по штабелю. Укажите его в «Настройках».`
+  }
   return `У штабеля «${pileName}» не задан насыпной вес, а погрузчик «${loaderName}» настроен по объёму ковша. Укажите насыпной вес в «Настройках».`
 }
 
@@ -151,8 +166,8 @@ export async function addFeed(_prev: ActionState, formData: FormData): Promise<A
     .where(and(eq(loaders.id, data.loaderId), eq(loaders.isActive, true)))
   if (!loader) return { ok: false, message: 'Погрузчик не найден' }
 
-  const bucketWeight = bucketWeightFor(toLoader(loader), densityOf(pile.bulkDensity))
-  if (bucketWeight == null) return { ok: false, message: noDensityMessage(pile.name, loader.name) }
+  const bucketWeight = bucketWeightFor(toLoader(loader), pileBucketOf(pile))
+  if (bucketWeight == null) return { ok: false, message: noDensityMessage(pile.name, loader.name, loader.bucketMode) }
   const shift = getShift(data.occurredAt)
   await db.insert(oreFeeds).values({
     stockpileId: data.stockpileId,
@@ -176,7 +191,7 @@ export async function addFeed(_prev: ActionState, formData: FormData): Promise<A
 export async function deleteFeed(formData: FormData) {
   await assertOperator()
   const id = z.coerce.number().int().positive().parse(formData.get('id'))
-  await db.delete(oreFeeds).where(eq(oreFeeds.id, id))
+  await db.delete(oreFeeds).where(and(eq(oreFeeds.id, id), eq(oreFeeds.feedKind, 'process')))
   revalidateAll()
 }
 
@@ -201,23 +216,31 @@ const loaderSchema = z.discriminatedUnion('bucketMode', [
       positiveNumber('Объём ковша').refine((v) => v <= 100, 'Объём ковша: не более 100 м³'),
     ),
   }),
+  z.object({
+    bucketMode: z.literal('pile'),
+    name: z.string().trim().min(1, 'Укажите название погрузчика').max(100),
+  }),
 ])
 
 function loaderValues(data: z.infer<typeof loaderSchema>, previousWeight?: string) {
-  return data.bucketMode === 'weight'
-    ? { name: data.name, bucketMode: 'weight', bucketWeightT: data.bucketWeightT.toFixed(3) }
-    : {
-        name: data.name,
-        bucketMode: 'volume',
-        bucketVolumeM3: data.bucketVolumeM3.toFixed(3),
-        // Вес ковша сохраняется на случай обратного переключения на настройку по весу.
-        bucketWeightT: previousWeight ?? '0',
-      }
+  if (data.bucketMode === 'weight') {
+    return { name: data.name, bucketMode: 'weight', bucketWeightT: data.bucketWeightT.toFixed(3) }
+  }
+  // Вес ковша погрузчика сохраняется на случай обратного переключения на настройку по весу.
+  if (data.bucketMode === 'pile') {
+    return { name: data.name, bucketMode: 'pile', bucketWeightT: previousWeight ?? '0' }
+  }
+  return {
+    name: data.name,
+    bucketMode: 'volume',
+    bucketVolumeM3: data.bucketVolumeM3.toFixed(3),
+    bucketWeightT: previousWeight ?? '0',
+  }
 }
 
 function parseLoaderForm(formData: FormData) {
   return loaderSchema.safeParse({
-    bucketMode: formData.get('bucketMode') === 'volume' ? 'volume' : 'weight',
+    bucketMode: parseBucketMode(formData.get('bucketMode')),
     name: formData.get('name') ?? '',
     bucketWeightT: formData.get('bucketWeightT') ?? undefined,
     bucketVolumeM3: formData.get('bucketVolumeM3') ?? undefined,
@@ -284,7 +307,19 @@ const stockpileSchema = z.object({
       .refine((v) => Number.isFinite(v) && v > 0 && v <= 10, 'Насыпной вес: от 0 до 10 т/м³')
       .nullable(),
   ),
+  bucketWeightT: z.preprocess(
+    (v) => {
+      const s = decimalInput(v)
+      return s === '' || s == null ? null : s
+    },
+    z.coerce
+      .number({ message: 'Вес ковша: введите число' })
+      .refine((v) => Number.isFinite(v) && v > 0 && v <= 100, 'Вес ковша: от 0 до 100 т')
+      .nullable(),
+  ),
 })
+
+const optionalFixed = (v: number | null) => (v == null ? null : v.toFixed(3))
 
 export async function addStockpile(_prev: ActionState, formData: FormData): Promise<ActionState> {
   await assertOperator()
@@ -296,7 +331,8 @@ export async function addStockpile(_prev: ActionState, formData: FormData): Prom
       name: parsed.data.name,
       initialTonnage: parsed.data.initialTonnage.toFixed(3),
       auGrade: parsed.data.auGrade.toFixed(3),
-      bulkDensity: parsed.data.bulkDensity == null ? null : parsed.data.bulkDensity.toFixed(3),
+      bulkDensity: optionalFixed(parsed.data.bulkDensity),
+      bucketWeightT: optionalFixed(parsed.data.bucketWeightT),
     })
     .onConflictDoNothing({ target: stockpiles.name })
     .returning({ id: stockpiles.id })
@@ -319,7 +355,8 @@ export async function updateStockpile(_prev: ActionState, formData: FormData): P
         name: parsed.data.name,
         initialTonnage: parsed.data.initialTonnage.toFixed(3),
         auGrade: parsed.data.auGrade.toFixed(3),
-        bulkDensity: parsed.data.bulkDensity == null ? null : parsed.data.bulkDensity.toFixed(3),
+        bulkDensity: optionalFixed(parsed.data.bulkDensity),
+        bucketWeightT: optionalFixed(parsed.data.bucketWeightT),
       })
       .where(eq(stockpiles.id, id.data))
   } catch {
@@ -557,7 +594,13 @@ export async function addCrushing(_prev: ActionState, formData: FormData): Promi
 
   const ids = [data.targetStockpileId, ...lines.map((l) => l.sourceId)]
   const piles = await db
-    .select({ id: stockpiles.id, name: stockpiles.name, auGrade: stockpiles.auGrade, bulkDensity: stockpiles.bulkDensity })
+    .select({
+      id: stockpiles.id,
+      name: stockpiles.name,
+      auGrade: stockpiles.auGrade,
+      bulkDensity: stockpiles.bulkDensity,
+      bucketWeightT: stockpiles.bucketWeightT,
+    })
     .from(stockpiles)
     .where(and(inArray(stockpiles.id, ids), eq(stockpiles.isActive, true)))
   const pileById = new Map(piles.map((p) => [p.id, p]))
@@ -573,8 +616,8 @@ export async function addCrushing(_prev: ActionState, formData: FormData): Promi
   const weighted: { sourceId: number; buckets: number; weight: number }[] = []
   for (const l of lines) {
     const pile = pileById.get(l.sourceId)!
-    const weight = bucketWeightFor(loader, densityOf(pile.bulkDensity))
-    if (weight == null) return { ok: false, message: noDensityMessage(pile.name, loader.name) }
+    const weight = bucketWeightFor(loader, pileBucketOf(pile))
+    if (weight == null) return { ok: false, message: noDensityMessage(pile.name, loader.name, loader.bucketMode) }
     weighted.push({ ...l, weight })
   }
 
@@ -612,7 +655,7 @@ export async function addCrushing(_prev: ActionState, formData: FormData): Promi
 export async function deleteCrushing(formData: FormData) {
   await assertOperator()
   const id = z.coerce.number().int().positive().parse(formData.get('id'))
-  await db.delete(crushingOps).where(eq(crushingOps.id, id))
+  await db.delete(crushingOps).where(and(eq(crushingOps.id, id), eq(crushingOps.sourceKind, 'manual')))
   revalidateAll()
 }
 
@@ -657,4 +700,71 @@ export async function deleteStockpileAdjustment(formData: FormData) {
   const id = z.coerce.number().int().positive().parse(formData.get('id'))
   await db.delete(stockpileAdjustments).where(eq(stockpileAdjustments.id, id))
   revalidateAll()
+}
+
+/* ---------- План дробления ---------- */
+
+export async function saveCrushingPlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await assertOperator()
+  const key = parseShiftKey(String(formData.get('shiftDate') ?? ''), String(formData.get('shiftNo') ?? ''))
+  if (!key) return { ok: false, message: 'Некорректная смена' }
+
+  const targetRaw = String(formData.get('targetStockpileId') ?? '')
+  const targetId = targetRaw ? Number(targetRaw) : null
+  if (targetId != null && (!Number.isInteger(targetId) || targetId <= 0)) {
+    return { ok: false, message: 'Выберите штабель для дроблёной руды' }
+  }
+
+  const ids = formData.getAll('crushStockpileId').map((v) => Number(v))
+  const values = formData.getAll('crushPlannedT')
+  if (ids.length !== values.length) return { ok: false, message: 'Некорректные данные плана' }
+  const entries: { stockpileId: number; plannedT: number }[] = []
+  for (let i = 0; i < ids.length; i++) {
+    const raw = String(values[i] ?? '').trim().replace(',', '.')
+    if (raw === '') continue
+    const plannedT = Number(raw)
+    if (!Number.isInteger(ids[i]) || ids[i] <= 0) return { ok: false, message: 'Некорректный штабель' }
+    if (!Number.isFinite(plannedT) || plannedT < 0 || plannedT > 1_000_000) {
+      return { ok: false, message: 'Тоннаж дробления: от 0 до 1 000 000 т' }
+    }
+    if (plannedT > 0) entries.push({ stockpileId: ids[i], plannedT })
+  }
+  if (targetId != null && entries.some((e) => e.stockpileId === targetId)) {
+    return { ok: false, message: 'Штабель для дроблёной руды не может быть исходным' }
+  }
+  if (entries.length > 0 && targetId == null) {
+    return { ok: false, message: 'Укажите штабель, на который снимается руда с конуса' }
+  }
+
+  const checkIds = [...new Set([...entries.map((e) => e.stockpileId), ...(targetId ? [targetId] : [])])]
+  if (checkIds.length > 0) {
+    const found = await db
+      .select({ id: stockpiles.id })
+      .from(stockpiles)
+      .where(and(inArray(stockpiles.id, checkIds), eq(stockpiles.isHistorical, false)))
+    if (found.length !== checkIds.length) return { ok: false, message: 'Штабель не найден' }
+  }
+
+  await db.transaction(async (tx) => {
+    const shiftWhere = (t: typeof crushingPlans | typeof crushingPlanTargets) =>
+      and(eq(t.shiftDate, key.date), eq(t.shiftNo, key.shift))
+    await tx.delete(crushingPlans).where(shiftWhere(crushingPlans))
+    await tx.delete(crushingPlanTargets).where(shiftWhere(crushingPlanTargets))
+    if (entries.length > 0) {
+      await tx.insert(crushingPlans).values(
+        entries.map((e) => ({
+          shiftDate: key.date,
+          shiftNo: key.shift,
+          stockpileId: e.stockpileId,
+          plannedT: e.plannedT.toFixed(3),
+        })),
+      )
+    }
+    if (targetId != null) {
+      await tx.insert(crushingPlanTargets).values({ shiftDate: key.date, shiftNo: key.shift, targetStockpileId: targetId })
+    }
+  })
+  revalidateAll()
+  const total = entries.reduce((s, e) => s + e.plannedT, 0)
+  return { ok: true, message: `План дробления на ${formatShift(key)} сохранён: ${formatTons(total)} т` }
 }

@@ -35,8 +35,8 @@ export function FeedForm({ stockpiles, loaders }: { stockpiles: Stockpile[]; loa
   const pile = stockpiles.find((s) => String(s.id) === stockpileId)
   const loader = loaders.find((l) => String(l.id) === loaderId)
   const count = Number(buckets)
-  const resolvedWeight = loader ? bucketWeightFor(loader, pile?.bulkDensity) : null
-  const missingDensity = loader?.bucketMode === 'volume' && resolvedWeight == null
+  const resolvedWeight = loader ? bucketWeightFor(loader, pile) : null
+  const missingDensity = !!loader && loader.bucketMode !== 'weight' && resolvedWeight == null
   const bucketWeight = resolvedWeight ?? 0
   const tonnage = Number.isInteger(count) && count > 0 ? count * bucketWeight : 0
   const grade = pile?.auGrade ?? 0
@@ -143,6 +143,10 @@ export function FeedForm({ stockpiles, loaders }: { stockpiles: Stockpile[]; loa
                 {missingDensity
                   ? 'У штабеля не задан насыпной вес — укажите его в «Настройках».'
                   : `${formatTons(loader.bucketVolumeM3 ?? 0)} м³ × ${formatGrade(pile?.bulkDensity ?? 0)} т/м³`}
+              </p>
+            ) : loader?.bucketMode === 'pile' ? (
+              <p className="text-xs text-muted-foreground">
+                {missingDensity ? 'У штабеля не задан вес ковша — укажите его в «Настройках».' : 'Вес ковша из настроек штабеля'}
               </p>
             ) : null}
             <div className="flex items-center justify-between">

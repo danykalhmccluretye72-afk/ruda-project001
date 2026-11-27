@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { oreFeeds, shiftClosureLines, shiftClosures, stockpiles } from '@/lib/db/schema'
+import { processingFeed } from '@/lib/feed-kinds'
 import { formatShift, parseShiftKey, shiftBounds, type ShiftKey } from '@/lib/shift'
 import { assertOperator } from '@/lib/session'
 import { formatTons } from '@/lib/utils'
@@ -22,7 +23,7 @@ async function getShiftFeedByPile(key: ShiftKey) {
       metal: sql<string>`coalesce(sum(${oreFeeds.bucketCount} * ${oreFeeds.bucketWeightT} * ${oreFeeds.auGrade}), 0)`,
     })
     .from(oreFeeds)
-    .where(and(eq(oreFeeds.shiftDate, key.date), eq(oreFeeds.shiftNo, key.shift)))
+    .where(and(processingFeed, eq(oreFeeds.shiftDate, key.date), eq(oreFeeds.shiftNo, key.shift)))
     .groupBy(oreFeeds.stockpileId)
     .orderBy(asc(oreFeeds.stockpileId))
   return rows
