@@ -3,17 +3,14 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import type { StockpileBalance } from '@/lib/queries'
-import { cn, formatGrade, formatTons } from '@/lib/utils'
+import { cn, formatGrade, formatSignedTons, formatTons, movementTone } from '@/lib/utils'
 
-function signed(value: number) {
-  if (value > 0) return `+${formatTons(value)}`
-  if (value < 0) return `−${formatTons(-value)}`
-  return formatTons(0)
-}
-
-// Movement is routine work, not a warning: only the presence of movement is emphasized.
-function movementTone(value: number) {
-  return value === 0 ? 'text-muted-foreground' : 'text-foreground'
+function MovementCell({ value }: { value: number }) {
+  return (
+    <TableCell className={cn('text-right font-mono tabular-nums', movementTone(value))}>
+      {formatSignedTons(value)}
+    </TableCell>
+  )
 }
 
 function sumBalances(rows: StockpileBalance[]) {
@@ -38,10 +35,10 @@ function TotalsCells({ totals, showSurvey }: { totals: ReturnType<typeof sumBala
       <TableCell className="text-right font-mono tabular-nums">
         {formatGrade(totals.positive > 0 ? totals.metal / totals.positive : 0)}
       </TableCell>
-      <TableCell className="text-right font-mono tabular-nums">{signed(totals.received)}</TableCell>
-      <TableCell className="text-right font-mono tabular-nums">{signed(totals.crushed)}</TableCell>
-      <TableCell className="text-right font-mono tabular-nums">{signed(-totals.fed)}</TableCell>
-      {showSurvey ? <TableCell className="text-right font-mono tabular-nums">{signed(totals.adjusted)}</TableCell> : null}
+      <MovementCell value={totals.received} />
+      <MovementCell value={totals.crushed} />
+      <MovementCell value={-totals.fed} />
+      {showSurvey ? <MovementCell value={totals.adjusted} /> : null}
       <TableCell className="hidden lg:table-cell" />
     </>
   )
@@ -134,20 +131,10 @@ export function BalanceTable({
                       {formatTons(b.balance)}
                     </TableCell>
                     <TableCell className="text-right font-mono tabular-nums">{formatGrade(b.auGrade)}</TableCell>
-                    <TableCell className={cn('text-right font-mono tabular-nums', movementTone(b.received))}>
-                      {signed(b.received)}
-                    </TableCell>
-                    <TableCell className={cn('text-right font-mono tabular-nums', movementTone(crushed))}>
-                      {signed(crushed)}
-                    </TableCell>
-                    <TableCell className={cn('text-right font-mono tabular-nums', movementTone(b.fed))}>
-                      {signed(-b.fed)}
-                    </TableCell>
-                    {showSurvey ? (
-                      <TableCell className={cn('text-right font-mono tabular-nums', movementTone(b.adjusted))}>
-                        {signed(b.adjusted)}
-                      </TableCell>
-                    ) : null}
+                    <MovementCell value={b.received} />
+                    <MovementCell value={crushed} />
+                    <MovementCell value={-b.fed} />
+                    {showSurvey ? <MovementCell value={b.adjusted} /> : null}
                     <TableCell className="hidden lg:table-cell">
                       <div className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
                         <div

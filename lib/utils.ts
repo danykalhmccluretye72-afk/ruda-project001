@@ -25,6 +25,26 @@ export function formatTons(value: number) {
   return tonFormatter.format(noNegativeZero(value, 1))
 }
 
+/** Движение массы с учётом знака: «+1 200,0», «−350,0». */
+export function formatSignedTons(value: number) {
+  const rounded = noNegativeZero(value, 1)
+  if (rounded > 0) return `+${formatTons(rounded)}`
+  if (rounded < 0) return `−${formatTons(-rounded)}`
+  return formatTons(0)
+}
+
+/**
+ * Правило сайта: приход — зелёный шрифт, расход — красный, ноль — приглушённый.
+ * Передавайте значение с тем знаком, который видит пользователь (подача и отгрузка — со знаком минус).
+ * Сохраняется при любых редизайнах, в том числе unslop.
+ */
+export function movementTone(value: number) {
+  const rounded = noNegativeZero(value, 1)
+  if (rounded > 0) return 'text-success'
+  if (rounded < 0) return 'text-destructive'
+  return 'text-muted-foreground'
+}
+
 const dateTimeFormatter = new Intl.DateTimeFormat('ru-RU', {
   day: '2-digit',
   month: '2-digit',
