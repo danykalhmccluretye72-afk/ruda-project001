@@ -42,15 +42,15 @@ export const SITE_VIEWS: Record<ReportSite, ReportView[]> = {
 }
 
 export const SCOPE_LABELS: Record<ReportScope, string> = {
-  all: 'Все штабели',
+  all: 'Все (без исторических)',
   active: 'Активные',
   archived: 'Архивные',
   historical: 'Исторические',
 }
 
 export const SITE_SCOPES: Record<ReportSite, ReportScope[]> = {
-  pereval: ['all', 'active', 'archived'],
-  kirankan: ['all'],
+  pereval: ['all', 'active', 'archived', 'historical'],
+  kirankan: ['all', 'active', 'historical'],
 }
 
 export const JOURNAL_TYPES: Record<ReportSite, { value: string; label: string }[]> = {

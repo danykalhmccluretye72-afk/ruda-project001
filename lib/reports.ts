@@ -92,21 +92,17 @@ export function periodBounds(from: string, to: string) {
 /* ---------- Штабели ---------- */
 
 export async function getReportPiles(site: ReportSite): Promise<ReportPile[]> {
-  // Исторические штабели в отчёты не попадают — они есть только во вкладке «Исторические данные».
+  // Исторические штабели доступны отдельной опцией «Исторические»; в «Все» они не входят.
   if (site === 'kirankan') {
-    const rows = await db
-      .select()
-      .from(kirankanStockpiles)
-      .where(eq(kirankanStockpiles.isHistorical, false))
-      .orderBy(asc(kirankanStockpiles.name))
-    return rows.map((r) => ({ id: r.id, name: r.name, status: 'active' }))
+    const rows = await db.select().from(kirankanStockpiles).orderBy(asc(kirankanStockpiles.name))
+    return rows.map((r) => ({ id: r.id, name: r.name, status: r.isHistorical ? 'historical' : 'active' }))
   }
-  const rows = await db
-    .select()
-    .from(stockpiles)
-    .where(eq(stockpiles.isHistorical, false))
-    .orderBy(asc(stockpiles.name))
-  return rows.map((r) => ({ id: r.id, name: r.name, status: r.isActive ? 'active' : 'archived' }))
+  const rows = await db.select().from(stockpiles).orderBy(asc(stockpiles.name))
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    status: r.isHistorical ? 'historical' : r.isActive ? 'active' : 'archived',
+  }))
 }
 
 /* ---------- Журнал ---------- */
@@ -378,7 +374,9 @@ async function getKirankanJournalRows(ids: number[], names: Map<number, string>,
 async function getSummaryRows(site: ReportSite, piles: ReportPile[], start: Date, end: Date): Promise<Row[]> {
   const byId = new Map(piles.map((p) => [p.id, p]))
   if (site === 'pereval') {
-    const rows = await getPeriodBalanceReport(start, end)
+    const rows = await getPeriodBalanceReport(start, end, {
+      includeHistorical: piles.some((p) => p.status === 'historical'),
+    })
     return rows
       .filter((r) => byId.has(r.id))
       .map((r) => ({
@@ -555,7 +553,9 @@ export async function buildReport(f: ReportFilters): Promise<BuiltReport> {
   const piles = await getReportPiles(f.site)
   const chosen = new Set(f.piles)
   const selectedPiles = piles.filter(
-    (p) => (f.scope === 'all' || p.status === f.scope) && (chosen.size === 0 || chosen.has(p.id)),
+    (p) =>
+      (f.scope === 'all' ? p.status !== 'historical' : p.status === f.scope) &&
+      (chosen.size === 0 || chosen.has(p.id)),
   )
   const ids = selectedPiles.map((p) => p.id)
   const names = new Map(piles.map((p) => [p.id, p.name]))

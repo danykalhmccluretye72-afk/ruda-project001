@@ -207,9 +207,13 @@ export async function getDailyBalanceReport(date: string): Promise<ShiftBalanceR
 }
 
 /** Остатки на начало/конец произвольного периода [start, end) с движением за период. */
-export async function getPeriodBalanceReport(start: Date, end: Date): Promise<ShiftBalanceRow[]> {
-  // Исторические штабели в отчёты не попадают — они видны только во вкладке «Исторические данные».
-  const [opening, closing] = await Promise.all([getBalances(start), getBalances(end)])
+export async function getPeriodBalanceReport(
+  start: Date,
+  end: Date,
+  options: { includeHistorical?: boolean } = {},
+): Promise<ShiftBalanceRow[]> {
+  // По умолчанию исторические штабели исключены; отчёты включают их только по явной опции.
+  const [opening, closing] = await Promise.all([getBalances(start, options), getBalances(end, options)])
   const openMap = new Map(opening.map((b) => [b.id, b]))
   return closing.map((c) => {
     const o = openMap.get(c.id)
