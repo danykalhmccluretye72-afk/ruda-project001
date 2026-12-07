@@ -39,7 +39,7 @@ export type TickResult =
 
 /** Вызывается раз в минуту: публикует отчёт один раз в начале каждой смены. */
 export async function runShiftTick(now = new Date()): Promise<TickResult> {
-  const config = telegramConfig()
+  const config = await telegramConfig()
   if (!config) return { status: 'disabled' }
 
   const shift = getShift(now)
@@ -84,8 +84,8 @@ export async function runShiftTick(now = new Date()): Promise<TickResult> {
 
 /** Ручная отправка из админки; не отмечает смену, чтобы плановая публикация всё равно прошла. */
 export async function sendShiftReportNow() {
-  const config = telegramConfig()
-  if (!config) throw new Error('Бот не настроен: задайте TELEGRAM_BOT_TOKEN и TELEGRAM_CHAT_ID')
+  const config = await telegramConfig()
+  if (!config) throw new Error('Бот не настроен или выключен: укажите токен и чат в «Настройках»')
   const { png, caption } = await renderShiftReport(new Date())
   return sendTelegramPhoto(config, png, caption)
 }

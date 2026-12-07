@@ -2,6 +2,7 @@ import { LoaderSettings } from '@/components/loader-settings'
 import { PageHeader } from '@/components/page-header'
 import { StockpileSettings } from '@/components/stockpile-settings'
 import { SurveyJournal } from '@/components/survey-journal'
+import { TelegramSettingsSection } from '@/components/telegram-settings-section'
 import { getBalances, getLoaders, getStockpileAdjustments } from '@/lib/queries'
 import { requireOperatorPage } from '@/lib/session'
 
@@ -23,6 +24,7 @@ export default async function SettingsPage() {
         </div>
         <StockpileSettings stockpiles={piles} />
         <SurveyJournal entries={surveys} />
+        {user.role === 'admin' ? <TelegramSettingsSection /> : null}
       </div>
     </>
   )
