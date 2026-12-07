@@ -11,7 +11,7 @@ function signed(value: number) {
 }
 
 function tone(value: number) {
-  return value > 0 ? 'text-success' : value < 0 ? 'text-destructive' : 'text-muted-foreground'
+  return value === 0 ? 'text-muted-foreground' : 'text-foreground'
 }
 
 export function KirankanBalanceTable({
@@ -37,7 +37,7 @@ export function KirankanBalanceTable({
   )
 
   return (
-    <Card className="mt-6">
+    <Card>
       <CardHeader>
         <CardTitle>Остатки руды Киранкан</CardTitle>
         <CardDescription>Текущий остаток и движение за текущую смену, тонны</CardDescription>
@@ -99,7 +99,7 @@ export function KirankanBalanceTable({
                   <TableCell className="hidden lg:table-cell">
                     <div className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
                       <div
-                        className="h-full rounded-full bg-primary"
+                        className="h-full rounded-full bg-muted-foreground/50"
                         style={{ width: `${Math.max(0, (b.balance / max) * 100)}%` }}
                       />
                     </div>

@@ -1,5 +1,4 @@
 import Link from 'next/link'
-import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import type { StockpileBalance } from '@/lib/queries'
 import { formatShift, shiftHref } from '@/lib/shift'
@@ -32,7 +31,7 @@ export function ShiftTrio({ columns, balances }: { columns: ShiftColumn[]; balan
               <CardHeader className="gap-1">
                 <div className="flex items-center justify-between gap-2">
                   <CardTitle className="text-sm">{kindLabel[col.kind]}</CardTitle>
-                  {col.kind === 'current' ? <Badge>сейчас</Badge> : null}
+                  {col.kind === 'current' ? <span className="text-xs font-medium text-primary">сейчас</span> : null}
                 </div>
                 <Link
                   href={shiftHref(col.kind === 'next' ? '/planning' : '/shifts', col.key)}

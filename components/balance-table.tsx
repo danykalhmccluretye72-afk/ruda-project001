@@ -11,6 +11,11 @@ function signed(value: number) {
   return formatTons(0)
 }
 
+// Movement is routine work, not a warning: only the presence of movement is emphasized.
+function movementTone(value: number) {
+  return value === 0 ? 'text-muted-foreground' : 'text-foreground'
+}
+
 function sumBalances(rows: StockpileBalance[]) {
   return rows.reduce(
     (acc, b) => ({
@@ -59,7 +64,7 @@ export function BalanceTable({
   ].filter((g) => g.rows.length > 0)
 
   return (
-    <Card>
+    <Card className="mb-6">
       <CardHeader>
         <CardTitle>Остатки по штабелям Перевальное</CardTitle>
         <CardDescription>
@@ -109,7 +114,7 @@ export function BalanceTable({
             {groups.map((group) => (
             <TableBody key={group.key} className="[&_tr:last-child]:border-b">
               <TableRow className="bg-muted/40 hover:bg-muted/40">
-                <TableCell colSpan={showSurvey ? 8 : 7} className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                <TableCell colSpan={showSurvey ? 8 : 7} className="text-xs font-medium text-muted-foreground">
                   {group.title}
                 </TableCell>
               </TableRow>
@@ -129,38 +134,24 @@ export function BalanceTable({
                       {formatTons(b.balance)}
                     </TableCell>
                     <TableCell className="text-right font-mono tabular-nums">{formatGrade(b.auGrade)}</TableCell>
-                    <TableCell
-                      className={cn('text-right font-mono tabular-nums', b.received > 0 ? 'text-success' : 'text-muted-foreground')}
-                    >
+                    <TableCell className={cn('text-right font-mono tabular-nums', movementTone(b.received))}>
                       {signed(b.received)}
                     </TableCell>
-                    <TableCell
-                      className={cn(
-                        'text-right font-mono tabular-nums',
-                        crushed > 0 ? 'text-success' : crushed < 0 ? 'text-destructive' : 'text-muted-foreground',
-                      )}
-                    >
+                    <TableCell className={cn('text-right font-mono tabular-nums', movementTone(crushed))}>
                       {signed(crushed)}
                     </TableCell>
-                    <TableCell
-                      className={cn('text-right font-mono tabular-nums', b.fed > 0 ? 'text-destructive' : 'text-muted-foreground')}
-                    >
+                    <TableCell className={cn('text-right font-mono tabular-nums', movementTone(b.fed))}>
                       {signed(-b.fed)}
                     </TableCell>
                     {showSurvey ? (
-                      <TableCell
-                        className={cn(
-                          'text-right font-mono tabular-nums',
-                          b.adjusted > 0 ? 'text-success' : b.adjusted < 0 ? 'text-destructive' : 'text-muted-foreground',
-                        )}
-                      >
+                      <TableCell className={cn('text-right font-mono tabular-nums', movementTone(b.adjusted))}>
                         {signed(b.adjusted)}
                       </TableCell>
                     ) : null}
                     <TableCell className="hidden lg:table-cell">
                       <div className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
                         <div
-                          className="h-full rounded-full bg-primary"
+                          className="h-full rounded-full bg-muted-foreground/50"
                           style={{ width: `${Math.max(0, (b.balance / max) * 100)}%` }}
                         />
                       </div>
