@@ -84,8 +84,10 @@ export async function buildDailyReport(
     shifts: { s1, s2, day: sum(s1, s2) },
     feedRows,
     balanceRows: balances.filter((r) => {
-      const hasData = r.opening !== 0 || r.closing !== 0 || r.fed !== 0 || r.received !== 0
-      if (r.isHistorical) return hasData
+      const hasMovement =
+        r.received !== 0 || r.crushedIn !== 0 || r.crushedOut !== 0 || r.fed !== 0 || r.adjusted !== 0
+      const hasData = hasMovement || r.opening !== 0 || r.closing !== 0
+      if (r.isHistorical) return hasMovement
       return r.isActive || (!hideArchive && hasData)
     }),
   }
