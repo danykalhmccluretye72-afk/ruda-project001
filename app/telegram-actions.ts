@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import type { ActionState } from '@/app/actions'
 import { assertAdmin } from '@/lib/session'
-import { saveTelegramSettings, telegramTransport } from '@/lib/telegram/config'
+import { normalizeProxyUrl, saveTelegramSettings, telegramTransport } from '@/lib/telegram/config'
 import { sendShiftReportNow } from '@/lib/telegram/dispatch'
 import { type ConnectionCheck, checkTelegramConnection } from '@/lib/telegram/send'
 
@@ -35,9 +35,10 @@ const settingsSchema = z.object({
     .string()
     .trim()
     .max(500)
+    .transform(normalizeProxyUrl)
     .refine(
       (v) => v === '' || isUrl(v, ['http:', 'https:', 'socks5:', 'socks:'], true),
-      'Прокси — socks5://user:pass@host:port или http://host:port',
+      'Прокси — socks5://user:pass@host:port, socks5://host:port:user:pass или http://host:port',
     ),
   clearProxy: z.boolean(),
 })

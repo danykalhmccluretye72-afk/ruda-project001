@@ -37,6 +37,35 @@ type SettingsRow = {
 
 export const DEFAULT_TELEGRAM_API_URL = 'https://api.telegram.org'
 
+const isPort = (v: string) => /^\d{1,5}$/.test(v)
+
+/**
+ * Приводит прокси к виду scheme://user:pass@host:port.
+ * Принимает также форматы продавцов прокси: host:port:user:pass и user:pass:host:port.
+ */
+export function normalizeProxyUrl(raw: string) {
+  const value = raw.trim()
+  if (!value) return ''
+  const match = /^([a-z0-9]+):\/\/(.*)$/i.exec(value)
+  const scheme = match ? match[1].toLowerCase() : 'socks5'
+  const rest = match ? match[2] : value
+  if (rest.includes('@')) return `${scheme}://${rest}`
+  const parts = rest.split(':')
+  if (parts.length === 2 && isPort(parts[1])) return `${scheme}://${rest}`
+  if (parts.length === 4) {
+    const enc = encodeURIComponent
+    if (isPort(parts[1])) {
+      const [host, port, user, pass] = parts
+      return `${scheme}://${enc(user)}:${enc(pass)}@${host}:${port}`
+    }
+    if (isPort(parts[3])) {
+      const [user, pass, host, port] = parts
+      return `${scheme}://${enc(user)}:${enc(pass)}@${host}:${port}`
+    }
+  }
+  return value
+}
+
 /** Хост и порт прокси без логина и пароля — для показа в интерфейсе. */
 export function describeProxy(proxyUrl: string) {
   try {
@@ -94,7 +123,7 @@ async function resolve() {
   const dbProxy = row?.proxy_url?.trim() || undefined
   return {
     apiUrl: (row?.api_url?.trim() || env('TELEGRAM_API_URL') || DEFAULT_TELEGRAM_API_URL).replace(/\/+$/, ''),
-    proxyUrl: dbProxy ?? env('TELEGRAM_PROXY_URL'),
+    proxyUrl: normalizeProxyUrl(dbProxy ?? env('TELEGRAM_PROXY_URL') ?? '') || undefined,
     proxyFromEnv: !dbProxy && Boolean(env('TELEGRAM_PROXY_URL')),
     enabled: row?.enabled ?? true,
     token: dbToken ?? env('TELEGRAM_BOT_TOKEN'),
