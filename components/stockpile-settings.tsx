@@ -26,8 +26,10 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useActionToast } from '@/hooks/use-action-toast'
+import { getShift, shiftHours } from '@/lib/shift'
 import type { Stockpile, StockpileBalance } from '@/lib/queries'
 import { cn, formatGrade, formatTons } from '@/lib/utils'
 
@@ -146,6 +148,35 @@ function StockpileDialog({ stockpile }: { stockpile?: Stockpile }) {
   )
 }
 
+function SurveyShiftFields({ id }: { id: string }) {
+  const [initial] = useState(() => getShift(new Date()))
+  const [shift, setShift] = useState(String(initial.shift))
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      <div className="flex flex-col gap-2">
+        <Label htmlFor={`${id}-date`}>Дата замера</Label>
+        <Input id={`${id}-date`} name="date" type="date" required defaultValue={initial.date} />
+      </div>
+      <div className="flex flex-col gap-2">
+        <Label htmlFor={`${id}-shift`}>Смена</Label>
+        <input type="hidden" name="shift" value={shift} />
+        <Select value={shift} onValueChange={setShift}>
+          <SelectTrigger id={`${id}-shift`} className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="1">1 ({shiftHours(1)})</SelectItem>
+            <SelectItem value="2">2 ({shiftHours(2)})</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <p className="col-span-2 text-xs text-muted-foreground">
+        Корректировка встанет на конец выбранной смены и учтёт все движения до неё.
+      </p>
+    </div>
+  )
+}
+
 function SurveyDialog({ stockpile }: { stockpile: StockpileBalance }) {
   const [open, setOpen] = useState(false)
   const [state, formAction, pending] = useActionState<ActionState, FormData>(adjustStockpileBalance, null)
@@ -176,8 +207,9 @@ function SurveyDialog({ stockpile }: { stockpile: StockpileBalance }) {
         </DialogHeader>
         <form action={formAction} className="flex flex-col gap-4">
           <input type="hidden" name="stockpileId" value={stockpile.id} />
+          <SurveyShiftFields id={`survey-${stockpile.id}`} />
           <div className="flex flex-col gap-2">
-            <Label htmlFor={`survey-${stockpile.id}-actual`}>Остаток по замеру, т</Label>
+            <Label htmlFor={`survey-${stockpile.id}-actual`}>Остаток по замеру на конец смены, т</Label>
             <Input
               id={`survey-${stockpile.id}-actual`}
               name="actualT"

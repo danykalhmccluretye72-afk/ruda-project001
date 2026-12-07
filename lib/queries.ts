@@ -32,6 +32,7 @@ export type Stockpile = {
   bucketWeightT: number | null
   isActive: boolean
   isHistorical: boolean
+  createdAt: Date
 }
 
 /** По умолчанию исторические штабели исключены — они видны только во вкладке «Исторические данные». */
@@ -57,6 +58,7 @@ export async function getStockpiles(
     bucketWeightT: r.bucketWeightT == null ? null : Number(r.bucketWeightT),
     isActive: r.isActive,
     isHistorical: r.isHistorical,
+    createdAt: r.createdAt,
   }))
 }
 
@@ -162,6 +164,8 @@ export async function getBalances(
     const crushedIn = inMap.get(p.id) ?? 0
     const crushedOut = outMap.get(p.id) ?? 0
     const adjusted = adjMap.get(p.id) ?? 0
+    // Начальный остаток действует с момента заведения штабеля, а не задним числом.
+    const initial = !until || p.createdAt < until ? p.initialTonnage : 0
     return {
       ...p,
       received,
@@ -169,7 +173,7 @@ export async function getBalances(
       crushedIn,
       crushedOut,
       adjusted,
-      balance: p.initialTonnage + received + crushedIn - fed - crushedOut + adjusted,
+      balance: initial + received + crushedIn - fed - crushedOut + adjusted,
     }
   })
 }
@@ -468,9 +472,26 @@ export async function getRecentFeeds(limit = 100) {
 export async function getCurrentShiftBalances(key: ShiftKey): Promise<StockpileBalance[]> {
   const { start, end } = shiftBounds(key)
   const until = end.getTime() > Date.now() ? undefined : end
-  const [now, opening] = await Promise.all([getBalances(until), getBalances(start)])
+  // В прошлых сменах показываем и штабели, которые позже ушли в историю, — иначе их остатки «пропадают».
+  const options = { includeHistorical: Boolean(until) }
+  const [closing, opening] = await Promise.all([getBalances(until, options), getBalances(start, options)])
   const openingById = new Map(opening.map((b) => [b.id, b]))
-  return now.map((b) => {
+  const movedOrHeld = (b: StockpileBalance) => {
+    const o = openingById.get(b.id)
+    return (
+      Math.abs(b.balance) > 0.0005 ||
+      Math.abs(o?.balance ?? 0) > 0.0005 ||
+      b.received !== (o?.received ?? 0) ||
+      b.fed !== (o?.fed ?? 0) ||
+      b.crushedIn !== (o?.crushedIn ?? 0) ||
+      b.crushedOut !== (o?.crushedOut ?? 0) ||
+      b.adjusted !== (o?.adjusted ?? 0)
+    )
+  }
+  const visible = closing.filter(
+    (b) => b.createdAt < end && (!b.isHistorical || movedOrHeld(b)),
+  )
+  return visible.map((b) => {
     const o = openingById.get(b.id)
     // Маркшейдерские корректировки не смешиваются с поступлением и подачей; `adjusted` — за выбранную смену.
     return {

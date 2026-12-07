@@ -23,6 +23,7 @@ import {
   fromKhvInputValue,
   getShift,
   parseShiftKey,
+  shiftBounds,
   shiftDateOffset,
   shiftsInRange,
   type ShiftNo,
@@ -679,19 +680,27 @@ export async function adjustStockpileBalance(_prev: ActionState, formData: FormD
   const parsed = surveySchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return fail(parsed.error)
   const data = parsed.data
-  const pile = (await getBalances()).find((b) => b.id === data.stockpileId)
+  const key = parseShiftKey(String(formData.get('date') ?? ''), String(formData.get('shift') ?? ''))
+  if (!key) return { ok: false, message: 'Укажите дату и смену замера' }
+  // Замер относится к концу выбранной смены: разница считается от остатка на этот момент.
+  const occurredAt = new Date(shiftBounds(key).end.getTime() - 500)
+  if (occurredAt.getTime() > Date.now() + 12 * 60 * 60 * 1000) {
+    return { ok: false, message: 'Смена замера ещё не наступила' }
+  }
+  const pile = (await getBalances(occurredAt, { includeHistorical: true })).find((b) => b.id === data.stockpileId)
   if (!pile) return { ok: false, message: 'Штабель не найден' }
   const delta = Math.round((data.actualT - pile.balance) * 1000) / 1000
-  if (delta === 0) return { ok: true, message: 'Остаток совпадает с замером' }
+  if (delta === 0) return { ok: true, message: 'Остаток на конец смены совпадает с замером' }
   await db.insert(stockpileAdjustments).values({
     stockpileId: data.stockpileId,
+    occurredAt,
     deltaT: delta.toFixed(3),
     note: data.note ?? 'Маркшейдерский замер',
   })
   revalidateAll()
   return {
     ok: true,
-    message: `«${pile.name}»: остаток ${formatTons(data.actualT)} т (${delta > 0 ? '+' : '−'}${formatTons(Math.abs(delta))} т)`,
+    message: `«${pile.name}» на ${formatShift(key)}: ${formatTons(data.actualT)} т (${delta > 0 ? '+' : '−'}${formatTons(Math.abs(delta))} т)`,
   }
 }
 
