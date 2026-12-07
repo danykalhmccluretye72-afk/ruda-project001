@@ -208,3 +208,20 @@ CREATE TABLE IF NOT EXISTS crushing_plan_targets (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (shift_date, shift_no)
 );
+
+CREATE TABLE IF NOT EXISTS shift_plan_alts (
+  id serial PRIMARY KEY,
+  shift_date date NOT NULL,
+  shift_no smallint NOT NULL,
+  stockpile_id integer NOT NULL REFERENCES stockpiles(id) ON DELETE CASCADE,
+  planned_t numeric(12,3) NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (shift_date, shift_no, stockpile_id)
+);
+
+CREATE TABLE IF NOT EXISTS monthly_plans (
+  month date PRIMARY KEY,
+  tonnage_t numeric(14,3) NOT NULL,
+  au_grade numeric(10,3) NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);

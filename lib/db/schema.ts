@@ -192,6 +192,26 @@ export const crushingPlans = pgTable(
   (t) => [unique().on(t.shiftDate, t.shiftNo, t.stockpileId)],
 )
 
+export const shiftPlanAlts = pgTable(
+  'shift_plan_alts',
+  {
+    id: serial('id').primaryKey(),
+    shiftDate: date('shift_date').notNull(),
+    shiftNo: smallint('shift_no').notNull(),
+    stockpileId: integer('stockpile_id').notNull(),
+    plannedT: numeric('planned_t', { precision: 12, scale: 3 }).notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [unique().on(t.shiftDate, t.shiftNo, t.stockpileId)],
+)
+
+export const monthlyPlans = pgTable('monthly_plans', {
+  month: date('month').primaryKey(),
+  tonnageT: numeric('tonnage_t', { precision: 14, scale: 3 }).notNull(),
+  auGrade: numeric('au_grade', { precision: 10, scale: 3 }).notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
 export const crushingPlanTargets = pgTable('crushing_plan_targets', {
   shiftDate: date('shift_date').notNull(),
   shiftNo: smallint('shift_no').notNull(),
