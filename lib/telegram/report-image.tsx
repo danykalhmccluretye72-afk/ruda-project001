@@ -454,7 +454,7 @@ export async function renderShiftReport(at = new Date()) {
       : 'План подачи на смену не задан',
     ...planRows
       .sort((a, b) => b.plan - a.plan)
-      .map((r) => `• ${r.name}: ${formatTons(r.plan)} т (${formatPercent(r.plan / planT)})`),
+      .map((r) => `• ${r.name}: ${formatTons(r.plan)} т (${formatPercent((r.plan / planT) * 100)})`),
   ].join('\n')
 
   return { png, caption, shift: current as ShiftKey }
