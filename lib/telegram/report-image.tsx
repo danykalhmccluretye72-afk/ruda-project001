@@ -445,15 +445,16 @@ export async function renderShiftReport(at = new Date()) {
   )
 
   const png = Buffer.from(await image.arrayBuffer())
-  const totals = sumBalances(balances)
-  const plan = columns[1].plan
-  const planT = [...plan.values()].reduce((s, v) => s + v, 0)
+  const planRows = buildRows(columns[1], names).filter((r) => r.plan > 0)
+  const { planT, planGrade } = summarizeColumn(columns[1], planRows, names)
   const caption = [
     `Начало смены: ${formatShift(current)}`,
-    `План подачи на смену: ${formatTons(planT)} т`,
-    `Остаток по активным штабелям: ${formatTons(totals.balance)} т, Au ${formatGrade(
-      totals.positive > 0 ? totals.metal / totals.positive : 0,
-    )} г/т`,
+    planT > 0
+      ? `План подачи: ${formatTons(planT)} т, Au ${formatGrade(planGrade)} г/т`
+      : 'План подачи на смену не задан',
+    ...planRows
+      .sort((a, b) => b.plan - a.plan)
+      .map((r) => `• ${r.name}: ${formatTons(r.plan)} т (${formatPercent(r.plan / planT)})`),
   ].join('\n')
 
   return { png, caption, shift: current as ShiftKey }

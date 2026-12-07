@@ -1,6 +1,8 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return
-  if (!process.env.TELEGRAM_BOT_TOKEN || !process.env.TELEGRAM_CHAT_ID) return
+
+  const { captureConsoleErrors } = await import('./lib/error-log')
+  captureConsoleErrors()
 
   const { telegramTickSecret } = await import('./lib/telegram/config')
   const secret = telegramTickSecret()
@@ -12,6 +14,7 @@ export async function register() {
   const globalForTelegram = globalThis as unknown as { telegramTimer?: ReturnType<typeof setInterval> }
   if (globalForTelegram.telegramTimer) return
 
+  // Settings live in the database, so the timer always runs; the tick route skips when Telegram is off.
   // Report rendering needs the React server environment, so the timer calls the app's own route.
   const url = `http://127.0.0.1:${process.env.PORT || 3000}/api/telegram/tick`
   const tick = () =>
@@ -21,5 +24,5 @@ export async function register() {
 
   setTimeout(tick, 20_000)
   globalForTelegram.telegramTimer = setInterval(tick, 60_000)
-  console.log('[telegram] Рассылка отчётов в начале смены включена')
+  console.log('[telegram] Планировщик рассылки отчётов запущен')
 }
