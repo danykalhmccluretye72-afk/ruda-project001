@@ -1,3 +1,4 @@
+import { TelegramCheckButton } from '@/components/telegram-check-button'
 import { TelegramSendButton } from '@/components/telegram-send-button'
 import { TelegramSettingsForm } from '@/components/telegram-settings-form'
 import { Badge } from '@/components/ui/badge'
@@ -32,6 +33,9 @@ export async function TelegramSettingsSection() {
           </CardHeader>
           <CardContent className="flex flex-col gap-6">
             <TelegramSettingsForm settings={settings} />
+            <div className="border-t border-border pt-4">
+              <TelegramCheckButton />
+            </div>
             <div className="flex flex-col gap-2 border-t border-border pt-4">
               <TelegramSendButton disabled={!active} />
               <p className="text-xs leading-relaxed text-muted-foreground">

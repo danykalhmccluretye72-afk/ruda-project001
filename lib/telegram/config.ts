@@ -7,6 +7,7 @@ export type TelegramConfig = {
   chatId: string
   threadId?: string
   apiUrl: string
+  proxyUrl?: string
   delayMin: number
 }
 
@@ -18,6 +19,10 @@ export type TelegramSettingsView = {
   chatId: string
   threadId: string
   delayMin: number
+  apiUrl: string
+  hasProxy: boolean
+  proxyHint: string
+  proxyFromEnv: boolean
 }
 
 type SettingsRow = {
@@ -26,6 +31,20 @@ type SettingsRow = {
   chat_id: string | null
   thread_id: string | null
   delay_min: number | null
+  api_url: string | null
+  proxy_url: string | null
+}
+
+export const DEFAULT_TELEGRAM_API_URL = 'https://api.telegram.org'
+
+/** Хост и порт прокси без логина и пароля — для показа в интерфейсе. */
+export function describeProxy(proxyUrl: string) {
+  try {
+    const u = new URL(proxyUrl)
+    return `${u.protocol}//${u.username ? '***@' : ''}${u.host}`
+  } catch {
+    return 'задан'
+  }
 }
 
 let tablePromise: Promise<unknown> | null = null
@@ -42,7 +61,9 @@ function ensureSettingsTable() {
         delay_min smallint,
         updated_at timestamptz not null default now(),
         updated_by text
-      )`,
+      );
+      alter table telegram_settings add column if not exists api_url text;
+      alter table telegram_settings add column if not exists proxy_url text;`,
     )
     .catch((error) => {
       tablePromise = null
@@ -61,7 +82,7 @@ const env = (key: string) => process.env[key]?.trim() || undefined
 async function readRow(): Promise<SettingsRow | null> {
   await ensureSettingsTable()
   const { rows } = await pool.query<SettingsRow>(
-    'select enabled, bot_token, chat_id, thread_id, delay_min from telegram_settings where id = 1',
+    'select enabled, bot_token, chat_id, thread_id, delay_min, api_url, proxy_url from telegram_settings where id = 1',
   )
   return rows[0] ?? null
 }
@@ -70,7 +91,11 @@ async function readRow(): Promise<SettingsRow | null> {
 async function resolve() {
   const row = await readRow()
   const dbToken = row?.bot_token?.trim() || undefined
+  const dbProxy = row?.proxy_url?.trim() || undefined
   return {
+    apiUrl: (row?.api_url?.trim() || env('TELEGRAM_API_URL') || DEFAULT_TELEGRAM_API_URL).replace(/\/+$/, ''),
+    proxyUrl: dbProxy ?? env('TELEGRAM_PROXY_URL'),
+    proxyFromEnv: !dbProxy && Boolean(env('TELEGRAM_PROXY_URL')),
     enabled: row?.enabled ?? true,
     token: dbToken ?? env('TELEGRAM_BOT_TOKEN'),
     tokenFromEnv: !dbToken && Boolean(env('TELEGRAM_BOT_TOKEN')),
@@ -87,9 +112,16 @@ export async function telegramConfig(): Promise<TelegramConfig | null> {
     token: s.token,
     chatId: s.chatId,
     threadId: s.threadId,
-    apiUrl: (env('TELEGRAM_API_URL') || 'https://api.telegram.org').replace(/\/+$/, ''),
+    apiUrl: s.apiUrl,
+    proxyUrl: s.proxyUrl,
     delayMin: s.delayMin,
   }
+}
+
+/** Транспорт для проверки соединения: нужен только токен, чат и флаг «включено» не обязательны. */
+export async function telegramTransport() {
+  const s = await resolve()
+  return { token: s.token, apiUrl: s.apiUrl, proxyUrl: s.proxyUrl, chatId: s.chatId }
 }
 
 export async function getTelegramSettingsView(): Promise<TelegramSettingsView> {
@@ -102,26 +134,52 @@ export async function getTelegramSettingsView(): Promise<TelegramSettingsView> {
     chatId: s.chatId ?? '',
     threadId: s.threadId ?? '',
     delayMin: s.delayMin,
+    apiUrl: s.apiUrl,
+    hasProxy: Boolean(s.proxyUrl),
+    proxyHint: s.proxyUrl ? describeProxy(s.proxyUrl) : '',
+    proxyFromEnv: s.proxyFromEnv,
   }
 }
 
 export async function saveTelegramSettings(
-  input: { enabled: boolean; token?: string; chatId: string; threadId: string; delayMin: number },
+  input: {
+    enabled: boolean
+    token?: string
+    chatId: string
+    threadId: string
+    delayMin: number
+    apiUrl: string
+    /** undefined — не менять, null — удалить, строка — заменить. */
+    proxyUrl?: string | null
+  },
   updatedBy: string,
 ) {
   await ensureSettingsTable()
   await pool.query(
-    `insert into telegram_settings (id, enabled, bot_token, chat_id, thread_id, delay_min, updated_at, updated_by)
-     values (1, $1, $2, $3, $4, $5, now(), $6)
+    `insert into telegram_settings
+       (id, enabled, bot_token, chat_id, thread_id, delay_min, api_url, proxy_url, updated_at, updated_by)
+     values (1, $1, $2, $3, $4, $5, $6, $7, now(), $8)
      on conflict (id) do update set
        enabled = excluded.enabled,
        bot_token = coalesce(excluded.bot_token, telegram_settings.bot_token),
        chat_id = excluded.chat_id,
        thread_id = excluded.thread_id,
        delay_min = excluded.delay_min,
+       api_url = excluded.api_url,
+       proxy_url = case when $9 then excluded.proxy_url else telegram_settings.proxy_url end,
        updated_at = now(),
        updated_by = excluded.updated_by`,
-    [input.enabled, input.token ?? null, input.chatId || null, input.threadId || null, input.delayMin, updatedBy],
+    [
+      input.enabled,
+      input.token ?? null,
+      input.chatId || null,
+      input.threadId || null,
+      input.delayMin,
+      input.apiUrl || null,
+      input.proxyUrl ?? null,
+      updatedBy,
+      input.proxyUrl !== undefined,
+    ],
   )
 }
 

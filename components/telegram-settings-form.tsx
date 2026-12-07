@@ -9,6 +9,8 @@ import { Label } from '@/components/ui/label'
 import { useActionToast } from '@/hooks/use-action-toast'
 import type { TelegramSettingsView } from '@/lib/telegram/config'
 
+const DEFAULT_API = 'https://api.telegram.org'
+
 export function TelegramSettingsForm({ settings }: { settings: TelegramSettingsView }) {
   const [state, formAction, pending] = useActionState<ActionState, FormData>(updateTelegramSettings, null)
   useActionToast(state)
@@ -84,6 +86,53 @@ export function TelegramSettingsForm({ settings }: { settings: TelegramSettingsV
           className="font-mono"
         />
       </div>
+
+      <fieldset className="flex flex-col gap-4 border-t border-border pt-4">
+        <legend className="pt-4 text-sm font-medium">Соединение</legend>
+
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="tg-proxy">Прокси (необязательно)</Label>
+          <Input
+            id="tg-proxy"
+            name="proxyUrl"
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={500}
+            placeholder={settings.hasProxy ? `сохранён (${settings.proxyHint})` : 'socks5://user:pass@host:1080'}
+            className="font-mono"
+          />
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Поддерживаются socks5://, http:// и https://.{' '}
+            {settings.hasProxy
+              ? `Оставьте пустым, чтобы не менять${settings.proxyFromEnv ? ' (сейчас берётся из .env)' : ''}.`
+              : 'Используйте только свой или корпоративный прокси.'}
+          </p>
+          {settings.hasProxy && !settings.proxyFromEnv ? (
+            <label className="flex items-center gap-3 text-sm">
+              <input type="checkbox" name="clearProxy" className="size-4 accent-primary" />
+              Удалить прокси и подключаться напрямую
+            </label>
+          ) : null}
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="tg-api">Адрес API</Label>
+          <Input
+            id="tg-api"
+            name="apiUrl"
+            type="url"
+            defaultValue={settings.apiUrl === DEFAULT_API ? '' : settings.apiUrl}
+            maxLength={300}
+            spellCheck={false}
+            placeholder={DEFAULT_API}
+            className="font-mono"
+          />
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Для собственного ретранслятора (например, Cloudflare Worker). Пусто — {DEFAULT_API}.
+          </p>
+        </div>
+      </fieldset>
 
       <div>
         <Button type="submit" disabled={pending}>
