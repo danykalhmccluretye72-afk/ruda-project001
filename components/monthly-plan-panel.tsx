@@ -91,6 +91,15 @@ export function MonthlyPlanPanel({ shift, status }: { shift: ShiftKey; status: M
                 hint={`смен до конца месяца: ${status.remainingShifts}`}
               />
               <Figure label="Требуемое содержание" value={`${formatGrade(status.targetGrade)} г/т`} />
+              {status.capacityShortT > 0.5 ? (
+                <p role="alert" className="col-span-full text-sm text-destructive">
+                  Дробление не успевает: при {formatTons(status.options.maxShiftT ?? 0)} т/смену до конца месяца
+                  можно переработать {formatTons(status.capacityT ?? 0)} т, недобор {formatTons(status.capacityShortT)} т.
+                  {status.capacityGrade != null
+                    ? ` Чтобы закрыть план по металлу, содержание в шихте должно быть ${formatGrade(status.capacityGrade)} г/т.`
+                    : ''}
+                </p>
+              ) : null}
             </div>
           ) : (
             <p className="text-sm text-muted-foreground">Задайте план, чтобы получить автошихту.</p>

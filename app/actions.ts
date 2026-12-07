@@ -580,6 +580,17 @@ export async function applyAutoBlend(_prev: ActionState, formData: FormData): Pr
 
 const monthKeySchema = z.string().regex(/^\d{4}-\d{2}$/, 'Укажите месяц')
 
+const optionalNumber = z
+  .string()
+  .transform((v) => v.replace(',', '.').replace(/\s/g, ''))
+  .transform((v) => (v ? Number(v) : null))
+  .refine((v) => v === null || Number.isFinite(v), 'Введите число')
+
+const sharePct = optionalNumber.refine(
+  (v) => v === null || (v > 0 && v <= 100),
+  'Доля штабеля в шихте: от 1 до 100 % или пусто',
+)
+
 export async function saveMonthlyOptions(_prev: ActionState, formData: FormData): Promise<ActionState> {
   await assertOperator()
   const parsed = z
@@ -595,21 +606,27 @@ export async function saveMonthlyOptions(_prev: ActionState, formData: FormData)
           (v) => v === null || (Number.isInteger(v) && v >= 1 && v <= MAX_PILES_LIMIT),
           `Штабелей в смене: от 1 до ${MAX_PILES_LIMIT} или пусто`,
         ),
+      maxShiftT: optionalNumber
+        .refine((v) => v === null || (v > 0 && v <= 1_000_000), 'Переработка за смену: от 0 до 1 000 000 т или пусто'),
+      maxSharePct: sharePct,
     })
     .safeParse({
       month: String(formData.get('month') ?? ''),
       enabled: formData.get('enabled') === 'on',
       mode: String(formData.get('mode') ?? ''),
       maxPiles: String(formData.get('maxPiles') ?? ''),
+      maxShiftT: String(formData.get('maxShiftT') ?? ''),
+      maxSharePct: String(formData.get('maxSharePct') ?? ''),
     })
   if (!parsed.success) return fail(parsed.error)
-  const { month, enabled, mode, maxPiles } = parsed.data
+  const { month, enabled, mode, maxPiles, maxShiftT, maxSharePct } = parsed.data
   await ensureMonthlyTables()
   await db.execute(sql`
-    insert into monthly_plan_options (month, enabled, mode, max_piles, updated_at)
-    values (${`${month}-01`}, ${enabled}, ${mode}, ${maxPiles}, now())
+    insert into monthly_plan_options (month, enabled, mode, max_piles, max_shift_t, max_share_pct, updated_at)
+    values (${`${month}-01`}, ${enabled}, ${mode}, ${maxPiles}, ${maxShiftT?.toFixed(3) ?? null}, ${maxSharePct?.toFixed(2) ?? null}, now())
     on conflict (month) do update
-      set enabled = excluded.enabled, mode = excluded.mode, max_piles = excluded.max_piles, updated_at = now()`)
+      set enabled = excluded.enabled, mode = excluded.mode, max_piles = excluded.max_piles,
+          max_shift_t = excluded.max_shift_t, max_share_pct = excluded.max_share_pct, updated_at = now()`)
   revalidateAll()
   return { ok: true, message: enabled ? 'Параметры автошихты сохранены' : 'Автошихта выключена' }
 }
@@ -631,16 +648,24 @@ export async function saveMonthlyLimits(_prev: ActionState, formData: FormData):
     ? new Set((await db.select({ id: stockpiles.id }).from(stockpiles).where(inArray(stockpiles.id, ids))).map((r) => r.id))
     : new Set<number>()
 
-  const rows: { id: number; excluded: boolean; maxShiftT: number | null; maxMonthT: number | null }[] = []
+  const rows: {
+    id: number
+    excluded: boolean
+    maxShiftT: number | null
+    maxMonthT: number | null
+    maxSharePct: number | null
+  }[] = []
   for (const id of ids) {
     if (!known.has(id)) continue
     const maxShift = limitTons.safeParse(String(formData.get(`maxShift-${id}`) ?? ''))
     if (!maxShift.success) return fail(maxShift.error)
     const maxMonth = limitTons.safeParse(String(formData.get(`maxMonth-${id}`) ?? ''))
     if (!maxMonth.success) return fail(maxMonth.error)
+    const maxShare = sharePct.safeParse(String(formData.get(`maxShare-${id}`) ?? ''))
+    if (!maxShare.success) return fail(maxShare.error)
     const excluded = formData.get(`use-${id}`) !== 'on'
-    if (excluded || maxShift.data !== null || maxMonth.data !== null) {
-      rows.push({ id, excluded, maxShiftT: maxShift.data, maxMonthT: maxMonth.data })
+    if (excluded || maxShift.data !== null || maxMonth.data !== null || maxShare.data !== null) {
+      rows.push({ id, excluded, maxShiftT: maxShift.data, maxMonthT: maxMonth.data, maxSharePct: maxShare.data })
     }
   }
 
@@ -650,8 +675,8 @@ export async function saveMonthlyLimits(_prev: ActionState, formData: FormData):
     await tx.execute(sql`delete from monthly_pile_limits where month = ${monthDate}`)
     for (const r of rows) {
       await tx.execute(sql`
-        insert into monthly_pile_limits (month, stockpile_id, excluded, max_shift_t, max_month_t)
-        values (${monthDate}, ${r.id}, ${r.excluded}, ${r.maxShiftT?.toFixed(3) ?? null}, ${r.maxMonthT?.toFixed(3) ?? null})`)
+        insert into monthly_pile_limits (month, stockpile_id, excluded, max_shift_t, max_month_t, max_share_pct)
+        values (${monthDate}, ${r.id}, ${r.excluded}, ${r.maxShiftT?.toFixed(3) ?? null}, ${r.maxMonthT?.toFixed(3) ?? null}, ${r.maxSharePct?.toFixed(2) ?? null})`)
     }
   })
   revalidateAll()

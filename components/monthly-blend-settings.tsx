@@ -104,6 +104,28 @@ export function MonthlyBlendSettings({
                   defaultValue={options.maxPiles ?? ''}
                 />
               </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="mp-max-shift">Макс. переработка за смену, т</Label>
+                <Input
+                  id="mp-max-shift"
+                  name="maxShiftT"
+                  inputMode="decimal"
+                  placeholder="без ограничения"
+                  className="w-44 font-mono tabular-nums"
+                  defaultValue={tonsValue(options.maxShiftT)}
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="mp-max-share">Доля одного штабеля, не более %</Label>
+                <Input
+                  id="mp-max-share"
+                  name="maxSharePct"
+                  inputMode="decimal"
+                  placeholder="без ограничения"
+                  className="w-44 font-mono tabular-nums"
+                  defaultValue={tonsValue(options.maxSharePct)}
+                />
+              </div>
               <Button type="submit" disabled={optPending}>
                 {optPending ? 'Сохранение…' : 'Сохранить параметры'}
               </Button>
@@ -117,7 +139,9 @@ export function MonthlyBlendSettings({
           <CardTitle>Ограничения по штабелям</CardTitle>
           <CardDescription className="leading-relaxed text-pretty">
             Снимите галочку, чтобы штабель не участвовал в автошихте. Лимит за смену — потолок для погрузчика, лимит
-            за месяц — сколько всего можно взять из штабеля в этом месяце, с учётом уже поданного.
+            за месяц — сколько всего можно взять из штабеля в этом месяце, с учётом уже поданного. Доля в шихте —
+            сколько процентов сменной подачи может занимать штабель; пусто — действует общая доля из параметров
+            {options.maxSharePct != null ? ` (${options.maxSharePct} %)` : ''}.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -137,6 +161,7 @@ export function MonthlyBlendSettings({
                       <TableHead className="text-right">Подано за месяц, т</TableHead>
                       <TableHead className="text-right">Лимит за смену, т</TableHead>
                       <TableHead className="text-right">Лимит за месяц, т</TableHead>
+                      <TableHead className="text-right">Доля в шихте, %</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -174,6 +199,16 @@ export function MonthlyBlendSettings({
                             aria-label={`${p.name}: лимит за месяц, т`}
                             defaultValue={tonsValue(p.limit.maxMonthT)}
                             className="ml-auto h-8 w-28 text-right font-mono tabular-nums"
+                          />
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Input
+                            name={`maxShare-${p.id}`}
+                            inputMode="decimal"
+                            placeholder={options.maxSharePct != null ? String(options.maxSharePct) : '—'}
+                            aria-label={`${p.name}: максимальная доля в шихте, %`}
+                            defaultValue={tonsValue(p.limit.maxSharePct)}
+                            className="ml-auto h-8 w-20 text-right font-mono tabular-nums"
                           />
                         </TableCell>
                       </TableRow>

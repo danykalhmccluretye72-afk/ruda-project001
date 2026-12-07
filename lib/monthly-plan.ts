@@ -34,10 +34,35 @@ export async function getShiftPlanAlt(key: ShiftKey): Promise<Map<number, number
 /* ---------- Настройки автошихты на месяц ---------- */
 
 export type BlendMode = 'precise' | 'drain'
-export type MonthlyOptions = { enabled: boolean; mode: BlendMode; maxPiles: number | null }
-export type PileLimit = { excluded: boolean; maxShiftT: number | null; maxMonthT: number | null }
+export type MonthlyOptions = {
+  enabled: boolean
+  mode: BlendMode
+  maxPiles: number | null
+  /** Максимальная переработка за смену, т (производительность дробления) */
+  maxShiftT: number | null
+  /** Не больше этой доли одного штабеля в сменной шихте, % (по умолчанию для всех) */
+  maxSharePct: number | null
+}
+export type PileLimit = {
+  excluded: boolean
+  maxShiftT: number | null
+  maxMonthT: number | null
+  /** Индивидуальная доля штабеля в шихте, %; перекрывает общую */
+  maxSharePct: number | null
+}
 
-export const DEFAULT_OPTIONS: MonthlyOptions = { enabled: true, mode: 'drain', maxPiles: 3 }
+export const DEFAULT_OPTIONS: MonthlyOptions = {
+  enabled: true,
+  mode: 'drain',
+  maxPiles: 3,
+  maxShiftT: null,
+  maxSharePct: null,
+}
+const NO_LIMIT: PileLimit = { excluded: false, maxShiftT: null, maxMonthT: null, maxSharePct: null }
+
+export function effectiveSharePct(limit: PileLimit, options: MonthlyOptions) {
+  return limit.maxSharePct ?? options.maxSharePct
+}
 export const MAX_PILES_LIMIT = 10
 
 let tablesReady: Promise<unknown> | null = null
@@ -59,7 +84,10 @@ export function ensureMonthlyTables() {
         max_shift_t numeric(14,3),
         max_month_t numeric(14,3),
         primary key (month, stockpile_id)
-      );`,
+      );
+      alter table monthly_plan_options add column if not exists max_shift_t numeric(14,3);
+      alter table monthly_plan_options add column if not exists max_share_pct numeric(5,2);
+      alter table monthly_pile_limits add column if not exists max_share_pct numeric(5,2);`,
     )
     .catch((error) => {
       tablesReady = null
@@ -70,17 +98,28 @@ export function ensureMonthlyTables() {
 
 async function getOptions(month: string): Promise<MonthlyOptions> {
   await ensureMonthlyTables()
-  const { rows } = await pool.query<{ enabled: boolean; mode: string; max_piles: number | null }>(
-    'select enabled, mode, max_piles from monthly_plan_options where month = $1',
-    [month],
-  )
+  const { rows } = await pool.query<{
+    enabled: boolean
+    mode: string
+    max_piles: number | null
+    max_shift_t: string | null
+    max_share_pct: string | null
+  }>('select enabled, mode, max_piles, max_shift_t, max_share_pct from monthly_plan_options where month = $1', [month])
   const row = rows[0]
   if (!row) return DEFAULT_OPTIONS
   return {
     enabled: row.enabled,
     mode: row.mode === 'precise' ? 'precise' : 'drain',
     maxPiles: row.max_piles && row.max_piles > 0 ? row.max_piles : null,
+    maxShiftT: positiveOrNull(row.max_shift_t),
+    maxSharePct: positiveOrNull(row.max_share_pct),
   }
+}
+
+function positiveOrNull(v: string | null) {
+  if (v == null) return null
+  const n = Number(v)
+  return Number.isFinite(n) && n > 0 ? n : null
 }
 
 async function getLimits(month: string): Promise<Map<number, PileLimit>> {
@@ -90,7 +129,11 @@ async function getLimits(month: string): Promise<Map<number, PileLimit>> {
     excluded: boolean
     max_shift_t: string | null
     max_month_t: string | null
-  }>('select stockpile_id, excluded, max_shift_t, max_month_t from monthly_pile_limits where month = $1', [month])
+    max_share_pct: string | null
+  }>(
+    'select stockpile_id, excluded, max_shift_t, max_month_t, max_share_pct from monthly_pile_limits where month = $1',
+    [month],
+  )
   return new Map(
     rows.map((r) => [
       r.stockpile_id,
@@ -98,6 +141,7 @@ async function getLimits(month: string): Promise<Map<number, PileLimit>> {
         excluded: r.excluded,
         maxShiftT: r.max_shift_t == null ? null : Number(r.max_shift_t),
         maxMonthT: r.max_month_t == null ? null : Number(r.max_month_t),
+        maxSharePct: positiveOrNull(r.max_share_pct),
       },
     ]),
   )
@@ -145,6 +189,12 @@ export type MonthlyStatus = {
   remainingShifts: number
   perShiftT: number
   targetGrade: number
+  /** Сколько успеет переработать дробление до конца месяца при лимите за смену */
+  capacityT: number | null
+  /** Сколько не успеем переработать из-за лимита за смену */
+  capacityShortT: number
+  /** Какое содержание нужно на доступный тоннаж, чтобы всё равно выполнить план по металлу */
+  capacityGrade: number | null
   stockT: number
   piles: MonthlyPile[]
   horizon: BlendResult | null
@@ -186,9 +236,14 @@ export async function getMonthlyStatus(key: ShiftKey, balances: StockpileBalance
   const stockPiles = balances.filter((b) => b.isActive && b.balance > EPS)
   const stockT = stockPiles.reduce((s, b) => s + b.balance, 0)
 
+  const remainingT = plan ? Math.max(0, plan.tonnageT - factT) : 0
+  const capacityT = options.maxShiftT != null ? options.maxShiftT * shifts : null
+  const horizonNeedT = capacityT != null ? Math.min(remainingT, capacityT) : remainingT
+
   const piles: MonthlyPile[] = stockPiles
     .map((b) => {
-      const limit = limits.get(b.id) ?? { excluded: false, maxShiftT: null, maxMonthT: null }
+      const limit = limits.get(b.id) ?? NO_LIMIT
+      const sharePct = effectiveSharePct(limit, options)
       const usedMonthT = usedByPile.get(b.id) ?? 0
       const capT = limit.excluded
         ? 0
@@ -198,6 +253,7 @@ export async function getMonthlyStatus(key: ShiftKey, balances: StockpileBalance
               b.balance,
               limit.maxShiftT != null ? limit.maxShiftT * shifts : Number.POSITIVE_INFINITY,
               limit.maxMonthT != null ? limit.maxMonthT - usedMonthT : Number.POSITIVE_INFINITY,
+              sharePct != null ? (horizonNeedT * sharePct) / 100 : Number.POSITIVE_INFINITY,
             ),
           )
       return { id: b.id, name: b.name, grade: b.auGrade, balance: b.balance, usedMonthT, limit, capT, takeT: 0 }
@@ -213,11 +269,14 @@ export async function getMonthlyStatus(key: ShiftKey, balances: StockpileBalance
     remainingShifts: shifts,
     stockT,
     piles,
+    capacityT,
   }
 
   if (!plan) {
     return {
       ...base,
+      capacityShortT: 0,
+      capacityGrade: null,
       remainingT: 0,
       perShiftT: 0,
       targetGrade: 0,
@@ -228,13 +287,25 @@ export async function getMonthlyStatus(key: ShiftKey, balances: StockpileBalance
     }
   }
 
-  const remainingT = Math.max(0, plan.tonnageT - factT)
   const remainingMetal = Math.max(0, plan.tonnageT * plan.auGrade - factMetal)
   const targetGrade = remainingT > 0 ? remainingMetal / remainingT : plan.auGrade
-  const perShiftT = shifts > 0 ? remainingT / shifts : 0
+  const perShiftT = shifts > 0 ? horizonNeedT / shifts : 0
+  const capacityShortT = Math.max(0, remainingT - horizonNeedT)
+  const capacityGrade = capacityShortT > 0.5 && horizonNeedT > EPS ? remainingMetal / horizonNeedT : null
 
   if (!options.enabled || remainingT <= EPS || shifts <= 0) {
-    return { ...base, remainingT, perShiftT, targetGrade, horizon: null, schedule: [], deficit: null, suggestion: null }
+    return {
+      ...base,
+      remainingT,
+      perShiftT,
+      targetGrade,
+      capacityShortT,
+      capacityGrade,
+      horizon: null,
+      schedule: [],
+      deficit: null,
+      suggestion: null,
+    }
   }
 
   const blendPiles = piles
@@ -242,20 +313,22 @@ export async function getMonthlyStatus(key: ShiftKey, balances: StockpileBalance
     .map((p) => ({ id: p.id, name: p.name, grade: p.grade, available: p.capT }))
   const horizon =
     options.mode === 'drain'
-      ? drainBlend(blendPiles, remainingT, targetGrade)
-      : autoBlend(blendPiles, remainingT, targetGrade)
+      ? drainBlend(blendPiles, horizonNeedT, targetGrade)
+      : autoBlend(blendPiles, horizonNeedT, targetGrade)
 
   const takeById = new Map(horizon.allocations.map((a) => [a.id, a.tons]))
   for (const p of piles) p.takeT = takeById.get(p.id) ?? 0
 
-  const schedule = buildSchedule(key, shifts, horizon.allocations, piles, options.maxPiles, stockT)
-  const deficit = buildDeficit(remainingT, remainingMetal, horizon)
+  const schedule = buildSchedule(key, shifts, horizon.allocations, piles, options, stockT)
+  const deficit = buildDeficit(horizonNeedT, horizonNeedT * targetGrade, horizon)
 
   return {
     ...base,
     remainingT,
     perShiftT,
     targetGrade,
+    capacityShortT,
+    capacityGrade,
     horizon,
     schedule,
     deficit,
@@ -265,14 +338,15 @@ export async function getMonthlyStatus(key: ShiftKey, balances: StockpileBalance
 
 /**
  * Раскладывает месячную квоту по сменам: каждая смена берёт равную долю оставшейся квоты
- * с её средним содержанием, не больше `maxPiles` штабелей и не больше сменного лимита штабеля.
+ * с её средним содержанием, не больше `maxPiles` штабелей, не больше сменного лимита штабеля,
+ * его доли в шихте и производительности дробления за смену.
  */
 function buildSchedule(
   start: ShiftKey,
   shifts: number,
   horizon: BlendAllocation[],
   piles: MonthlyPile[],
-  maxPiles: number | null,
+  options: MonthlyOptions,
   stockT: number,
 ): ScheduleRow[] {
   const quota = new Map(horizon.map((a) => [a.id, a.tons]))
@@ -286,13 +360,17 @@ function buildSchedule(
     const qTotal = left.reduce((s, [, t]) => s + t, 0)
     if (qTotal <= EPS) break
     const qMetal = left.reduce((s, [id, t]) => s + t * (info.get(id)?.grade ?? 0), 0)
-    const need = qTotal / (shifts - i)
+    const need = Math.min(qTotal / (shifts - i), options.maxShiftT ?? Number.POSITIVE_INFINITY)
     const pool = left.map(([id, t]) => {
       const p = info.get(id)
-      const cap = p?.limit.maxShiftT ?? Number.POSITIVE_INFINITY
+      const sharePct = p ? effectiveSharePct(p.limit, options) : null
+      const cap = Math.min(
+        p?.limit.maxShiftT ?? Number.POSITIVE_INFINITY,
+        sharePct != null ? (need * sharePct) / 100 : Number.POSITIVE_INFINITY,
+      )
       return { id, name: p?.name ?? '', grade: p?.grade ?? 0, available: Math.min(t, cap) }
     })
-    const shiftBlend = autoBlend(pool, need, qMetal / qTotal, { maxPiles })
+    const shiftBlend = autoBlend(pool, need, qMetal / qTotal, { maxPiles: options.maxPiles })
     const byPile: Record<number, number> = {}
     for (const a of shiftBlend.allocations) {
       byPile[a.id] = a.tons
