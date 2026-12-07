@@ -2,16 +2,14 @@ import Link from 'next/link'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import type { KirankanBalance } from '@/lib/queries'
-import { cn, formatGrade, formatMetal, formatTons } from '@/lib/utils'
+import { cn, formatGrade, formatMetal, formatSignedTons, formatTons, movementTone } from '@/lib/utils'
 
-function signed(value: number) {
-  if (value > 0) return `+${formatTons(value)}`
-  if (value < 0) return `−${formatTons(-value)}`
-  return formatTons(0)
-}
-
-function tone(value: number) {
-  return value === 0 ? 'text-muted-foreground' : 'text-foreground'
+function MovementCell({ value }: { value: number }) {
+  return (
+    <TableCell className={cn('text-right font-mono tabular-nums', movementTone(value))}>
+      {formatSignedTons(value)}
+    </TableCell>
+  )
 }
 
 export function KirankanBalanceTable({
@@ -85,17 +83,9 @@ export function KirankanBalanceTable({
                   <TableCell className="text-right font-mono tabular-nums text-muted-foreground">
                     {formatMetal(Math.max(0, b.balance) * b.auGrade)}
                   </TableCell>
-                  <TableCell className={cn('text-right font-mono tabular-nums', tone(b.received))}>
-                    {signed(b.received)}
-                  </TableCell>
-                  {showSurvey ? (
-                    <TableCell className={cn('text-right font-mono tabular-nums', tone(b.adjusted))}>
-                      {signed(b.adjusted)}
-                    </TableCell>
-                  ) : null}
-                  <TableCell className={cn('text-right font-mono tabular-nums', tone(-b.shipped))}>
-                    {signed(-b.shipped)}
-                  </TableCell>
+                  <MovementCell value={b.received} />
+                  {showSurvey ? <MovementCell value={b.adjusted} /> : null}
+                  <MovementCell value={-b.shipped} />
                   <TableCell className="hidden lg:table-cell">
                     <div className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
                       <div
@@ -117,11 +107,9 @@ export function KirankanBalanceTable({
                   {formatGrade(totals.positive > 0 ? totals.metal / totals.positive : 0)}
                 </TableCell>
                 <TableCell className="text-right font-mono tabular-nums">{formatMetal(totals.metal)}</TableCell>
-                <TableCell className="text-right font-mono tabular-nums">{signed(totals.received)}</TableCell>
-                {showSurvey ? (
-                  <TableCell className="text-right font-mono tabular-nums">{signed(totals.adjusted)}</TableCell>
-                ) : null}
-                <TableCell className="text-right font-mono tabular-nums">{signed(-totals.shipped)}</TableCell>
+                <MovementCell value={totals.received} />
+                {showSurvey ? <MovementCell value={totals.adjusted} /> : null}
+                <MovementCell value={-totals.shipped} />
                 <TableCell className="hidden lg:table-cell" />
               </TableRow>
             </TableFooter>
