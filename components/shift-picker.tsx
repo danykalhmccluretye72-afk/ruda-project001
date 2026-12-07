@@ -7,9 +7,21 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { nextShift, prevShift, shiftHours, shiftHref, type ShiftKey } from '@/lib/shift'
+import { nextShift, prevShift, shiftHours, shiftHref as baseShiftHref, type ShiftKey } from '@/lib/shift'
 
-export function ShiftPicker({ path, value, current }: { path: string; value: ShiftKey; current: ShiftKey }) {
+export function ShiftPicker({
+  path,
+  value,
+  current,
+  query,
+}: {
+  path: string
+  value: ShiftKey
+  current: ShiftKey
+  /** Дополнительные параметры адреса, например `tab=alt`, чтобы смена переключалась без потери вкладки. */
+  query?: string
+}) {
+  const shiftHref = (p: string, key: ShiftKey) => baseShiftHref(p, key) + (query ? `&${query}` : '')
   const router = useRouter()
   const go = (key: ShiftKey) => router.push(shiftHref(path, key))
   const isCurrent = value.date === current.date && value.shift === current.shift

@@ -10,12 +10,15 @@ import {
   crushingPlans,
   crushingPlanTargets,
   loaders,
+  monthlyPlans,
   oreFeeds,
   oreReceipts,
+  shiftPlanAlts,
   shiftPlans,
   stockpileAdjustments,
   stockpiles,
 } from '@/lib/db/schema'
+import { getMonthlyStatus } from '@/lib/monthly-plan'
 import {
   MAX_BATCH_DAYS,
   formatShift,
@@ -460,6 +463,127 @@ export async function saveShiftPlan(_prev: ActionState, formData: FormData): Pro
   revalidateAll()
   const total = filtered.reduce((s, e) => s + e.plannedT, 0)
   return { ok: true, message: `План на ${formatShift(key)} сохранён: ${formatTons(total)} т` }
+}
+
+export async function saveAltShiftPlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await assertOperator()
+  const key = parseShiftKey(String(formData.get('shiftDate') ?? ''), String(formData.get('shiftNo') ?? ''))
+  if (!key) return { ok: false, message: 'Некорректная смена' }
+
+  const parsedEntries = await parsePlanEntries(formData)
+  if ('error' in parsedEntries) return parsedEntries.error
+  const filtered = parsedEntries.entries.filter((e) => e.plannedT > 0)
+
+  await db.transaction(async (tx) => {
+    await tx
+      .delete(shiftPlanAlts)
+      .where(and(eq(shiftPlanAlts.shiftDate, key.date), eq(shiftPlanAlts.shiftNo, key.shift)))
+    if (filtered.length) {
+      await tx.insert(shiftPlanAlts).values(
+        filtered.map((e) => ({
+          shiftDate: key.date,
+          shiftNo: key.shift,
+          stockpileId: e.stockpileId,
+          plannedT: e.plannedT.toFixed(3),
+        })),
+      )
+    }
+  })
+  revalidateAll()
+  const total = filtered.reduce((s, e) => s + e.plannedT, 0)
+  return { ok: true, message: `Альтернативная шихта на ${formatShift(key)} сохранена: ${formatTons(total)} т` }
+}
+
+/** Меняет местами основную и альтернативную шихту: пульт погрузчика начинает работать по альтернативной. */
+export async function switchToAltPlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await assertOperator()
+  const key = parseShiftKey(String(formData.get('shiftDate') ?? ''), String(formData.get('shiftNo') ?? ''))
+  if (!key) return { ok: false, message: 'Некорректная смена' }
+
+  const result = await db.transaction(async (tx) => {
+    const mainWhere = and(eq(shiftPlans.shiftDate, key.date), eq(shiftPlans.shiftNo, key.shift))
+    const altWhere = and(eq(shiftPlanAlts.shiftDate, key.date), eq(shiftPlanAlts.shiftNo, key.shift))
+    const [main, alt] = await Promise.all([
+      tx.select({ stockpileId: shiftPlans.stockpileId, plannedT: shiftPlans.plannedT }).from(shiftPlans).where(mainWhere),
+      tx.select({ stockpileId: shiftPlanAlts.stockpileId, plannedT: shiftPlanAlts.plannedT }).from(shiftPlanAlts).where(altWhere),
+    ])
+    if (!alt.length) return false
+    await tx.delete(shiftPlans).where(mainWhere)
+    await tx.delete(shiftPlanAlts).where(altWhere)
+    await tx.insert(shiftPlans).values(alt.map((r) => ({ shiftDate: key.date, shiftNo: key.shift, ...r })))
+    if (main.length) {
+      await tx.insert(shiftPlanAlts).values(main.map((r) => ({ shiftDate: key.date, shiftNo: key.shift, ...r })))
+    }
+    return true
+  })
+  if (!result) return { ok: false, message: 'Альтернативная шихта не задана' }
+  revalidateAll()
+  return { ok: true, message: `На ${formatShift(key)} действует альтернативная шихта. Прежняя основная сохранена как запасная.` }
+}
+
+const monthlyPlanSchema = z.object({
+  month: z.string().regex(/^\d{4}-\d{2}$/, 'Укажите месяц'),
+  tonnageT: z.coerce
+    .number({ message: 'План: введите тоннаж' })
+    .refine((v) => Number.isFinite(v) && v > 0 && v <= 10_000_000, 'Тоннаж: от 0 до 10 000 000 т'),
+  auGrade: z.coerce
+    .number({ message: 'Содержание: введите число' })
+    .refine((v) => Number.isFinite(v) && v > 0 && v <= 1000, 'Содержание: от 0 до 1000 г/т'),
+})
+
+export async function saveMonthlyPlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await assertOperator()
+  const parsed = monthlyPlanSchema.safeParse({
+    month: String(formData.get('month') ?? ''),
+    tonnageT: String(formData.get('tonnageT') ?? '').replace(',', '.').replace(/\s/g, ''),
+    auGrade: String(formData.get('auGrade') ?? '').replace(',', '.'),
+  })
+  if (!parsed.success) return fail(parsed.error)
+  const month = `${parsed.data.month}-01`
+  await db
+    .insert(monthlyPlans)
+    .values({ month, tonnageT: parsed.data.tonnageT.toFixed(3), auGrade: parsed.data.auGrade.toFixed(3) })
+    .onConflictDoUpdate({
+      target: monthlyPlans.month,
+      set: { tonnageT: parsed.data.tonnageT.toFixed(3), auGrade: parsed.data.auGrade.toFixed(3), updatedAt: new Date() },
+    })
+  revalidateAll()
+  return { ok: true, message: `Месячный план сохранён: ${formatTons(parsed.data.tonnageT)} т` }
+}
+
+/** Пересчитывает автошихту на сервере по актуальным остаткам и записывает её в основную или альтернативную. */
+export async function applyAutoBlend(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await assertOperator()
+  const key = parseShiftKey(String(formData.get('shiftDate') ?? ''), String(formData.get('shiftNo') ?? ''))
+  if (!key) return { ok: false, message: 'Некорректная смена' }
+  const target = formData.get('target') === 'alt' ? 'alt' : 'main'
+
+  const status = await getMonthlyStatus(key, await getBalances())
+  if (!status.plan) return { ok: false, message: 'Сначала задайте месячный план' }
+  const allocations = status.suggestion?.allocations ?? []
+  if (!allocations.length) return { ok: false, message: 'Нет остатков для автошихты' }
+
+  const rows = allocations.map((a) => ({
+    shiftDate: key.date,
+    shiftNo: key.shift,
+    stockpileId: a.id,
+    plannedT: a.tons.toFixed(3),
+  }))
+  await db.transaction(async (tx) => {
+    if (target === 'alt') {
+      await tx.delete(shiftPlanAlts).where(and(eq(shiftPlanAlts.shiftDate, key.date), eq(shiftPlanAlts.shiftNo, key.shift)))
+      await tx.insert(shiftPlanAlts).values(rows)
+    } else {
+      await tx.delete(shiftPlans).where(and(eq(shiftPlans.shiftDate, key.date), eq(shiftPlans.shiftNo, key.shift)))
+      await tx.insert(shiftPlans).values(rows)
+    }
+  })
+  revalidateAll()
+  const total = allocations.reduce((s, a) => s + a.tons, 0)
+  return {
+    ok: true,
+    message: `Автошихта записана в ${target === 'alt' ? 'альтернативную' : 'основную'}: ${formatTons(total)} т`,
+  }
 }
 
 export async function saveBatchShiftPlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
