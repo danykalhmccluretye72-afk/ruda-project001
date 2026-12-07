@@ -2,6 +2,8 @@
 
 import { useActionState } from 'react'
 import { applyAutoBlend, saveMonthlyPlan, type ActionState } from '@/app/actions'
+import { MonthlyBlendSettings } from '@/components/monthly-blend-settings'
+import { MonthlyForecast } from '@/components/monthly-forecast'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -96,13 +98,21 @@ export function MonthlyPlanPanel({ shift, status }: { shift: ShiftKey; status: M
         </CardContent>
       </Card>
 
-      {status.plan ? (
+      <MonthlyBlendSettings month={status.month} options={status.options} piles={status.piles} />
+
+      {status.plan && !status.options.enabled ? (
+        <p className="text-sm text-muted-foreground">
+          Автошихта выключена — прогноз и посменная раскладка не считаются. Включите её в параметрах.
+        </p>
+      ) : null}
+
+      {status.plan && status.options.enabled ? (
         <Card>
           <CardHeader>
             <CardTitle>Автошихта · {formatShift(shift)}</CardTitle>
             <CardDescription className="leading-relaxed text-pretty">
-              Подбор по текущим остаткам и содержаниям штабелей. При записи расчёт повторяется на сервере по
-              актуальным данным.
+              Первая строка посменного плана с учётом режима и лимитов. При записи расчёт повторяется на сервере
+              по актуальным данным.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
@@ -165,6 +175,8 @@ export function MonthlyPlanPanel({ shift, status }: { shift: ShiftKey; status: M
           </CardContent>
         </Card>
       ) : null}
+
+      {status.plan && status.options.enabled ? <MonthlyForecast status={status} /> : null}
     </div>
   )
 }

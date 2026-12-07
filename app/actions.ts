@@ -18,7 +18,7 @@ import {
   stockpileAdjustments,
   stockpiles,
 } from '@/lib/db/schema'
-import { getMonthlyStatus } from '@/lib/monthly-plan'
+import { MAX_PILES_LIMIT, ensureMonthlyTables, getMonthlyStatus } from '@/lib/monthly-plan'
 import { SWITCH_REASON_MAX, SWITCH_REASON_MIN, swapToAltPlan } from '@/lib/plan-switch'
 import {
   MAX_BATCH_DAYS,
@@ -551,6 +551,7 @@ export async function applyAutoBlend(_prev: ActionState, formData: FormData): Pr
 
   const status = await getMonthlyStatus(key, await getBalances())
   if (!status.plan) return { ok: false, message: 'Сначала задайте месячный план' }
+  if (!status.options.enabled) return { ok: false, message: 'Автошихта выключена в параметрах месяца' }
   const allocations = status.suggestion?.allocations ?? []
   if (!allocations.length) return { ok: false, message: 'Нет остатков для автошихты' }
 
@@ -575,6 +576,86 @@ export async function applyAutoBlend(_prev: ActionState, formData: FormData): Pr
     ok: true,
     message: `Автошихта записана в ${target === 'alt' ? 'альтернативную' : 'основную'}: ${formatTons(total)} т`,
   }
+}
+
+const monthKeySchema = z.string().regex(/^\d{4}-\d{2}$/, 'Укажите месяц')
+
+export async function saveMonthlyOptions(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await assertOperator()
+  const parsed = z
+    .object({
+      month: monthKeySchema,
+      enabled: z.boolean(),
+      mode: z.enum(['precise', 'drain'], { message: 'Выберите режим подбора' }),
+      maxPiles: z
+        .string()
+        .trim()
+        .transform((v) => (v ? Number(v) : null))
+        .refine(
+          (v) => v === null || (Number.isInteger(v) && v >= 1 && v <= MAX_PILES_LIMIT),
+          `Штабелей в смене: от 1 до ${MAX_PILES_LIMIT} или пусто`,
+        ),
+    })
+    .safeParse({
+      month: String(formData.get('month') ?? ''),
+      enabled: formData.get('enabled') === 'on',
+      mode: String(formData.get('mode') ?? ''),
+      maxPiles: String(formData.get('maxPiles') ?? ''),
+    })
+  if (!parsed.success) return fail(parsed.error)
+  const { month, enabled, mode, maxPiles } = parsed.data
+  await ensureMonthlyTables()
+  await db.execute(sql`
+    insert into monthly_plan_options (month, enabled, mode, max_piles, updated_at)
+    values (${`${month}-01`}, ${enabled}, ${mode}, ${maxPiles}, now())
+    on conflict (month) do update
+      set enabled = excluded.enabled, mode = excluded.mode, max_piles = excluded.max_piles, updated_at = now()`)
+  revalidateAll()
+  return { ok: true, message: enabled ? 'Параметры автошихты сохранены' : 'Автошихта выключена' }
+}
+
+const limitTons = z
+  .string()
+  .transform((v) => v.replace(',', '.').replace(/\s/g, ''))
+  .transform((v) => (v ? Number(v) : null))
+  .refine((v) => v === null || (Number.isFinite(v) && v >= 0 && v <= 10_000_000), 'Лимит: от 0 до 10 000 000 т')
+
+export async function saveMonthlyLimits(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await assertOperator()
+  const month = monthKeySchema.safeParse(String(formData.get('month') ?? ''))
+  if (!month.success) return fail(month.error)
+
+  const ids = [...new Set(formData.getAll('pileId').map((v) => Number(v)))].filter((v) => Number.isInteger(v) && v > 0)
+  if (ids.length > 1000) return { ok: false, message: 'Слишком много штабелей' }
+  const known = ids.length
+    ? new Set((await db.select({ id: stockpiles.id }).from(stockpiles).where(inArray(stockpiles.id, ids))).map((r) => r.id))
+    : new Set<number>()
+
+  const rows: { id: number; excluded: boolean; maxShiftT: number | null; maxMonthT: number | null }[] = []
+  for (const id of ids) {
+    if (!known.has(id)) continue
+    const maxShift = limitTons.safeParse(String(formData.get(`maxShift-${id}`) ?? ''))
+    if (!maxShift.success) return fail(maxShift.error)
+    const maxMonth = limitTons.safeParse(String(formData.get(`maxMonth-${id}`) ?? ''))
+    if (!maxMonth.success) return fail(maxMonth.error)
+    const excluded = formData.get(`use-${id}`) !== 'on'
+    if (excluded || maxShift.data !== null || maxMonth.data !== null) {
+      rows.push({ id, excluded, maxShiftT: maxShift.data, maxMonthT: maxMonth.data })
+    }
+  }
+
+  const monthDate = `${month.data}-01`
+  await ensureMonthlyTables()
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`delete from monthly_pile_limits where month = ${monthDate}`)
+    for (const r of rows) {
+      await tx.execute(sql`
+        insert into monthly_pile_limits (month, stockpile_id, excluded, max_shift_t, max_month_t)
+        values (${monthDate}, ${r.id}, ${r.excluded}, ${r.maxShiftT?.toFixed(3) ?? null}, ${r.maxMonthT?.toFixed(3) ?? null})`)
+    }
+  })
+  revalidateAll()
+  return { ok: true, message: 'Ограничения по штабелям сохранены' }
 }
 
 export async function saveBatchShiftPlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
