@@ -77,6 +77,15 @@ export async function saveShiftClosure(_prev: ActionState, formData: FormData): 
       rest -= delta
       return { stockpileId: f.stockpileId, deltaT: delta, auGrade: f.tonnage > 0 ? f.metal / f.tonnage : 0 }
     })
+  } else if (diff < -EPS && formData.get('surplusMode') === 'block') {
+    // Блок в блок: излишек возвращается в исходные штабели пропорционально подаче, со своим содержанием.
+    if (fedT <= 0) return { ok: false, message: 'За смену нет подачи — некуда вернуть излишек' }
+    let rest = diff
+    lines = feed.map((f, i) => {
+      const delta = i === feed.length - 1 ? round3(rest) : round3((diff * f.tonnage) / fedT)
+      rest -= delta
+      return { stockpileId: f.stockpileId, deltaT: delta, auGrade: f.tonnage > 0 ? f.metal / f.tonnage : 0 }
+    })
   } else if (diff < -EPS) {
     const id = parsed.data.targetStockpileId
     if (!id) return { ok: false, message: 'Выберите целевой штабель для излишка' }
@@ -127,7 +136,9 @@ export async function saveShiftClosure(_prev: ActionState, formData: FormData): 
     diff > EPS
       ? `досписано ${formatTons(diff)} т со штабелей`
       : diff < -EPS
-        ? `излишек ${formatTons(-diff)} т направлен в целевой штабель`
+        ? targetStockpileId
+          ? `излишек ${formatTons(-diff)} т направлен в целевой штабель`
+          : `излишек ${formatTons(-diff)} т возвращён в исходные штабели`
         : 'расхождения нет'
   return { ok: true, message: `Смена закрыта (${formatShift(key)}): ${result}` }
 }

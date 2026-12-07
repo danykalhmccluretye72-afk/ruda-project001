@@ -32,6 +32,9 @@ export function ClosureForm({
   const [target, setTarget] = useState(
     closure?.targetStockpileId ? String(closure.targetStockpileId) : stockpiles[0] ? String(stockpiles[0].id) : '',
   )
+  const [mode, setMode] = useState<'block' | 'combine'>(
+    closure && !closure.targetStockpileId && closure.lines.some((l) => l.deltaT < 0) ? 'block' : 'combine',
+  )
   const [note, setNote] = useState(closure?.note ?? '')
   const [state, formAction, pending] = useActionState<ActionState, FormData>(saveShiftClosure, null)
   useActionToast(state)
@@ -44,6 +47,7 @@ export function ClosureForm({
   const surplus = valid && diff < -EPS
   const feedChanged = closure !== null && Math.abs(closure.fedT - fed) > EPS
   const targetPile = stockpiles.find((s) => String(s.id) === target)
+  const perPile = shortage || (surplus && mode === 'block')
 
   return (
     <div className="flex flex-col gap-6">
@@ -64,8 +68,10 @@ export function ClosureForm({
                   <TableHead className="text-right">Доля</TableHead>
                   <TableHead className="text-right">Au, г/т</TableHead>
                   <TableHead className="text-right">Металл, г</TableHead>
-                  {shortage ? <TableHead className="text-right">Досписание, т</TableHead> : null}
-                  {shortage ? <TableHead className="text-right">Металл досп., г</TableHead> : null}
+                  {perPile ? (
+                    <TableHead className="text-right">{shortage ? 'Досписание, т' : 'Возврат, т'}</TableHead>
+                  ) : null}
+                  {perPile ? <TableHead className="text-right">Металл корр., г</TableHead> : null}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -80,11 +86,15 @@ export function ClosureForm({
                       <TableCell className="text-right tabular-nums">{formatPercent(share)}</TableCell>
                       <TableCell className="text-right tabular-nums">{formatGrade(grade)}</TableCell>
                       <TableCell className="text-right tabular-nums">{formatMetal(l.metalG)}</TableCell>
-                      {shortage ? (
-                        <TableCell className="text-right tabular-nums text-destructive">{formatTons(extra)}</TableCell>
+                      {perPile ? (
+                        <TableCell
+                          className={`text-right tabular-nums ${shortage ? 'text-destructive' : 'text-primary'}`}
+                        >
+                          {formatTons(Math.abs(extra))}
+                        </TableCell>
                       ) : null}
-                      {shortage ? (
-                        <TableCell className="text-right tabular-nums">{formatMetal(extra * grade)}</TableCell>
+                      {perPile ? (
+                        <TableCell className="text-right tabular-nums">{formatMetal(Math.abs(extra) * grade)}</TableCell>
                       ) : null}
                     </TableRow>
                   )
@@ -97,9 +107,18 @@ export function ClosureForm({
                   <TableCell className="text-right tabular-nums">{formatPercent(fed > 0 ? 1 : 0)}</TableCell>
                   <TableCell className="text-right tabular-nums">{formatGrade(feed.grade)}</TableCell>
                   <TableCell className="text-right tabular-nums">{formatMetal(feed.metalG)}</TableCell>
-                  {shortage ? <TableCell className="text-right tabular-nums">{formatTons(diff)}</TableCell> : null}
-                  {shortage ? (
-                    <TableCell className="text-right tabular-nums">{formatMetal(diff * feed.grade)}</TableCell>
+                  {perPile ? (
+                    <TableCell className="text-right tabular-nums">{formatTons(Math.abs(diff))}</TableCell>
+                  ) : null}
+                  {perPile ? (
+                    <TableCell className="text-right tabular-nums">
+                      {formatMetal(
+                        feed.byStockpile.reduce(
+                          (s, l) => s + (fed > 0 ? (Math.abs(diff) * l.tonnage) / fed : 0) * (l.tonnage > 0 ? l.metalG / l.tonnage : 0),
+                          0,
+                        ),
+                      )}
+                    </TableCell>
                   ) : null}
                 </TableRow>
               </TableFooter>
@@ -172,6 +191,41 @@ export function ClosureForm({
             ) : null}
 
             {surplus ? (
+              <fieldset className="flex flex-col gap-2">
+                <legend className="mb-2 text-sm font-medium">Куда вернуть излишек</legend>
+                <input type="hidden" name="surplusMode" value={mode} />
+                <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Режим возврата излишка">
+                  {(
+                    [
+                      ['block', 'Блок в блок', 'в исходные штабели пропорционально подаче'],
+                      ['combine', 'Комбинация в блок', 'в один выбранный штабель'],
+                    ] as const
+                  ).map(([value, label, hint]) => (
+                    <Button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      aria-checked={mode === value}
+                      variant={mode === value ? 'default' : 'outline'}
+                      onClick={() => setMode(value)}
+                      className="h-auto flex-col items-start py-2 text-left"
+                    >
+                      <span>{label}</span>
+                      <span className="text-xs font-normal opacity-80">{hint}</span>
+                    </Button>
+                  ))}
+                </div>
+              </fieldset>
+            ) : null}
+
+            {surplus && mode === 'block' ? (
+              <p className="text-sm text-muted-foreground">
+                {formatTons(-diff)} т вернутся в исходные штабели по доле подачи, каждый со своим содержанием (см.
+                таблицу выше).
+              </p>
+            ) : null}
+
+            {surplus && mode === 'combine' ? (
               <div className="grid gap-4 sm:grid-cols-3">
                 <div className="flex flex-col gap-2 sm:col-span-1">
                   <Label htmlFor="targetStockpileId">Целевой штабель для излишка</Label>
