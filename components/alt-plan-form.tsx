@@ -114,7 +114,7 @@ export function AltPlanForm({ shift, rows }: { shift: ShiftKey; rows: Row[] }) {
           </form>
           <form
             action={switchAction}
-            className="flex flex-col gap-3 rounded-md border border-border bg-muted/40 p-4 sm:flex-row sm:items-center sm:justify-between"
+            className="flex flex-col gap-3 rounded-md border border-border bg-muted/40 p-4"
           >
             <input type="hidden" name="shiftDate" value={shift.date} />
             <input type="hidden" name="shiftNo" value={shift.shift} />
@@ -123,7 +123,20 @@ export function AltPlanForm({ shift, rows }: { shift: ShiftKey; rows: Row[] }) {
                 ? `Сохранена альтернатива на ${formatTons(savedTotal)} т. Переход действует только на эту смену.`
                 : 'Сохраните альтернативную шихту, чтобы на неё можно было перейти.'}
             </p>
-            <Button type="submit" variant="secondary" disabled={switching || savedTotal <= 0}>
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium">Почему основная шихта не может быть исполнена</span>
+              <textarea
+                name="reason"
+                required
+                minLength={3}
+                maxLength={500}
+                rows={2}
+                disabled={savedTotal <= 0}
+                placeholder="Например: штабель Б 273 залит водой, подъезд закрыт"
+                className="rounded-md border border-input bg-background px-3 py-2 text-sm leading-relaxed"
+              />
+            </label>
+            <Button type="submit" variant="secondary" className="self-start" disabled={switching || savedTotal <= 0}>
               {switching ? 'Переключение…' : 'Перейти на альтернативную'}
             </Button>
           </form>

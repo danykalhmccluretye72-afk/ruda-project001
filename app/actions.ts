@@ -19,6 +19,7 @@ import {
   stockpiles,
 } from '@/lib/db/schema'
 import { getMonthlyStatus } from '@/lib/monthly-plan'
+import { SWITCH_REASON_MAX, SWITCH_REASON_MIN, swapToAltPlan } from '@/lib/plan-switch'
 import {
   MAX_BATCH_DAYS,
   formatShift,
@@ -496,26 +497,16 @@ export async function saveAltShiftPlan(_prev: ActionState, formData: FormData): 
 
 /** Меняет местами основную и альтернативную шихту: пульт погрузчика начинает работать по альтернативной. */
 export async function switchToAltPlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  await assertOperator()
+  const user = await assertOperator()
   const key = parseShiftKey(String(formData.get('shiftDate') ?? ''), String(formData.get('shiftNo') ?? ''))
   if (!key) return { ok: false, message: 'Некорректная смена' }
+  const reason = String(formData.get('reason') ?? '').trim()
+  if (reason.length < SWITCH_REASON_MIN) {
+    return { ok: false, message: 'Укажите, почему основная шихта не может быть исполнена' }
+  }
+  if (reason.length > SWITCH_REASON_MAX) return { ok: false, message: `Причина: не более ${SWITCH_REASON_MAX} символов` }
 
-  const result = await db.transaction(async (tx) => {
-    const mainWhere = and(eq(shiftPlans.shiftDate, key.date), eq(shiftPlans.shiftNo, key.shift))
-    const altWhere = and(eq(shiftPlanAlts.shiftDate, key.date), eq(shiftPlanAlts.shiftNo, key.shift))
-    const [main, alt] = await Promise.all([
-      tx.select({ stockpileId: shiftPlans.stockpileId, plannedT: shiftPlans.plannedT }).from(shiftPlans).where(mainWhere),
-      tx.select({ stockpileId: shiftPlanAlts.stockpileId, plannedT: shiftPlanAlts.plannedT }).from(shiftPlanAlts).where(altWhere),
-    ])
-    if (!alt.length) return false
-    await tx.delete(shiftPlans).where(mainWhere)
-    await tx.delete(shiftPlanAlts).where(altWhere)
-    await tx.insert(shiftPlans).values(alt.map((r) => ({ shiftDate: key.date, shiftNo: key.shift, ...r })))
-    if (main.length) {
-      await tx.insert(shiftPlanAlts).values(main.map((r) => ({ shiftDate: key.date, shiftNo: key.shift, ...r })))
-    }
-    return true
-  })
+  const result = await swapToAltPlan(key, { userName: user.name ?? user.email ?? null, reason })
   if (!result) return { ok: false, message: 'Альтернативная шихта не задана' }
   revalidateAll()
   return { ok: true, message: `На ${formatShift(key)} действует альтернативная шихта. Прежняя основная сохранена как запасная.` }

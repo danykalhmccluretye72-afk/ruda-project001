@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { db } from '@/lib/db'
 import { crushingPlanTargets, loaders, oreFeeds, stockpiles } from '@/lib/db/schema'
 import { syncLoaderCrushing } from '@/lib/loader-crushing'
+import { SWITCH_REASON_MAX, SWITCH_REASON_MIN, swapToAltPlan } from '@/lib/plan-switch'
 import { assertLoaderOperator, assertOperator } from '@/lib/session'
 import { getShift, parseShiftKey } from '@/lib/shift'
 import { formatTons } from '@/lib/utils'
@@ -15,6 +16,18 @@ import { toLoader } from '@/lib/queries'
 export type LoaderActionState = { ok: boolean; message: string }
 
 const idSchema = z.coerce.number().int().positive()
+
+/** Погрузчик переходит на альтернативную шихту текущей смены, указывая причину. */
+export async function loaderSwitchToAltPlan(reason: string): Promise<LoaderActionState> {
+  const user = await assertLoaderOperator()
+  const text = String(reason ?? '').trim()
+  if (text.length < SWITCH_REASON_MIN) return { ok: false, message: 'Укажите, почему основная шихта не может быть исполнена' }
+  if (text.length > SWITCH_REASON_MAX) return { ok: false, message: `Причина: не более ${SWITCH_REASON_MAX} символов` }
+  const switched = await swapToAltPlan(getShift(new Date()), { userName: user.name ?? user.email ?? null, reason: text })
+  if (!switched) return { ok: false, message: 'Альтернативная шихта на эту смену не задана' }
+  revalidatePath('/', 'layout')
+  return { ok: true, message: 'Пульт работает по альтернативной шихте' }
+}
 
 /** Записать один ковш в подачу текущей смены. */
 export async function recordBucket(stockpileId: number, loaderId: number): Promise<LoaderActionState> {

@@ -1,4 +1,4 @@
-import { Download } from 'lucide-react'
+import { Download, FileText } from 'lucide-react'
 import Link from 'next/link'
 import { PageHeader } from '@/components/page-header'
 import { ReportFilters } from '@/components/report-filters'
@@ -66,12 +66,20 @@ export default async function ReportsPage({
             </Link>
           ))}
         </nav>
+        <div className="flex flex-wrap gap-2">
+        <Button asChild variant="outline">
+          <Link href="/reports/summary">
+            <FileText className="size-4" aria-hidden="true" />
+            Сводка смены / суток
+          </Link>
+        </Button>
         <Button asChild>
           <a href={exportHref} download>
             <Download className="size-4" aria-hidden="true" />
             Выгрузить в Excel (.xlsx)
           </a>
         </Button>
+        </div>
       </div>
 
       <Card>

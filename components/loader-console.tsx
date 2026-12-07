@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { ArrowRight, Check, RotateCcw } from 'lucide-react'
 import { recordBucket, undoLastBucket } from '@/app/loader-actions'
 import { Button } from '@/components/ui/button'
+import { LoaderAltSwitch } from '@/components/loader-alt-switch'
 import { formatTons } from '@/lib/utils'
 import { cn } from '@/lib/utils'
 
@@ -30,12 +31,24 @@ type Props = {
   nextId: number | null
   previous: { name: string; occurredAt: string } | null
   mode: 'process' | 'crush'
+  altPlan?: { name: string; plannedT: number }[]
   crushing?: ReactNode
 }
 
 const timeFmt = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Vladivostok' })
 
-export function LoaderConsole({ shiftLabel, loaders, loaderId, piles, currentId, nextId, previous, mode, crushing }: Props) {
+export function LoaderConsole({
+  shiftLabel,
+  loaders,
+  loaderId,
+  piles,
+  currentId,
+  nextId,
+  previous,
+  mode,
+  altPlan = [],
+  crushing,
+}: Props) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [showOther, setShowOther] = useState(false)
@@ -108,9 +121,12 @@ export function LoaderConsole({ shiftLabel, loaders, loaderId, piles, currentId,
       {mode === 'crush' ? (
         crushing
       ) : piles.length === 0 ? (
-        <p className="rounded-lg border border-border bg-card p-6 text-center text-muted-foreground">
-          На текущую смену задание шихты не запланировано.
-        </p>
+        <>
+          <p className="rounded-lg border border-border bg-card p-6 text-center text-muted-foreground">
+            На текущую смену задание шихты не запланировано.
+          </p>
+          <LoaderAltSwitch altPlan={altPlan} />
+        </>
       ) : (
         <>
           <section aria-label="Выполнение" className="flex flex-col gap-2">
@@ -210,6 +226,8 @@ export function LoaderConsole({ shiftLabel, loaders, loaderId, piles, currentId,
               ))}
             </section>
           )}
+
+          <LoaderAltSwitch altPlan={altPlan} />
 
           <section aria-label="По штабелям" className="rounded-lg border border-border bg-card">
             <ul className="divide-y divide-border">
