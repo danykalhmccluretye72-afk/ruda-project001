@@ -93,7 +93,7 @@ export function LoaderConsole({
           <select
             value={loaderId}
             onChange={(e) => router.replace(`/loader?loader=${e.target.value}${mode === 'crush' ? '&mode=crush' : ''}`)}
-            className="h-12 w-full rounded-md border border-input bg-background px-3 text-base"
+            className="h-14 w-full rounded-md border border-input bg-background px-3 text-base"
           >
             {loaders.map((l) => (
               <option key={l.id} value={l.id}>
@@ -114,7 +114,7 @@ export function LoaderConsole({
               href={`/loader?loader=${loaderId}${value === 'crush' ? '&mode=crush' : ''}`}
               aria-current={mode === value ? 'page' : undefined}
               className={cn(
-                'flex h-12 items-center justify-center rounded-md text-base font-medium text-muted-foreground transition-colors',
+                'flex h-14 items-center justify-center rounded-md text-base font-medium text-muted-foreground transition-colors',
                 mode === value && 'bg-background text-foreground shadow-sm',
               )}
             >
@@ -126,12 +126,12 @@ export function LoaderConsole({
           <div
             role="status"
             className={cn(
-              'flex flex-col gap-1 rounded-lg border-2 px-4 py-3',
+              'flex flex-col gap-1 rounded-lg border px-4 py-3',
               onAlt ? 'border-primary bg-primary/10' : 'border-border bg-card',
             )}
           >
             <p className="flex items-baseline justify-between gap-2">
-              <span className="text-xs uppercase tracking-wide text-muted-foreground">Работаем по</span>
+              <span className="text-sm text-muted-foreground">Работаем по</span>
               {activeBlend.lastSwitch && (
                 <span className="font-mono text-xs text-muted-foreground">
                   с {timeFmt.format(new Date(activeBlend.lastSwitch.at))}
@@ -155,7 +155,7 @@ export function LoaderConsole({
       ) : piles.length === 0 ? (
         <>
           <p className="rounded-lg border border-border bg-card p-6 text-center text-muted-foreground">
-            На текущую смену задание шихты не запланировано.
+            На текущую смену задание шихты не запланировано
           </p>
           <LoaderAltSwitch altPlan={altPlan} onAlt={onAlt} />
         </>
@@ -169,12 +169,12 @@ export function LoaderConsole({
               </span>
             </div>
             <div className="h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
-              <div className="h-full bg-primary transition-all" style={{ width: `${Math.min(100, percent)}%` }} />
+              <div className="h-full bg-foreground/60" style={{ width: `${Math.min(100, percent)}%` }} />
             </div>
           </section>
 
           <div className="rounded-lg border border-border bg-card px-4 py-3">
-            <p className="text-xs uppercase tracking-wide text-muted-foreground">Прошлый ковш</p>
+            <p className="text-sm text-muted-foreground">Прошлый ковш</p>
             <p className="mt-1 flex items-baseline justify-between gap-2">
               <span className="truncate text-base">{previous?.name ?? '—'}</span>
               {previous && (
@@ -184,10 +184,10 @@ export function LoaderConsole({
           </div>
 
           {current ? (
-            <section aria-live="polite" className="flex flex-col gap-4 rounded-xl border-2 border-primary bg-card p-5">
+            <section aria-live="polite" className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5">
               <div>
-                <p className="text-xs uppercase tracking-wide text-primary">Сейчас грузить</p>
-                <p className="mt-1 text-balance text-3xl font-bold leading-tight">{current.name}</p>
+                <p className="text-sm text-muted-foreground">Сейчас грузить</p>
+                <p className="mt-1 text-balance text-4xl font-semibold leading-tight">{current.name}</p>
                 <p className="mt-1 font-mono text-sm text-muted-foreground">
                   ковш {current.done + 1} из {current.planned} · {formatTons(current.bucketWeightT)} т · Au{' '}
                   {current.auGrade.toFixed(2)} г/т
@@ -204,16 +204,16 @@ export function LoaderConsole({
               </Button>
             </section>
           ) : (
-            <section className="rounded-xl border-2 border-primary bg-card p-6 text-center">
-              <p className="text-2xl font-bold">Задание выполнено</p>
-              <p className="mt-1 text-sm text-muted-foreground">Все ковши по плану смены загружены.</p>
+            <section className="rounded-xl border border-border bg-card p-6 text-center">
+              <p className="text-2xl font-semibold">Задание выполнено</p>
+              <p className="mt-1 text-sm text-muted-foreground">Все ковши по плану смены загружены</p>
             </section>
           )}
 
           <div className="flex items-center gap-3 rounded-lg border border-border bg-card px-4 py-3">
             <ArrowRight className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
             <div className="min-w-0">
-              <p className="text-xs uppercase tracking-wide text-muted-foreground">Следующий ковш</p>
+              <p className="text-sm text-muted-foreground">Следующий ковш</p>
               <p className="truncate text-base">{next?.name ?? '—'}</p>
             </div>
           </div>
@@ -269,13 +269,15 @@ export function LoaderConsole({
                 return (
                   <li key={p.id} className="flex flex-col gap-1.5 px-4 py-3">
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className={cn('truncate', p.id === current?.id && 'font-semibold text-primary')}>{p.name}</span>
-                      <span className={cn('shrink-0 font-mono text-sm', over && 'text-destructive')}>
-                        {p.done}/{p.planned} ковш.
+                      <span className={cn('truncate', p.id === current?.id ? 'font-medium text-foreground' : 'text-muted-foreground')}>
+                        {p.name}
+                      </span>
+                      <span className={cn('shrink-0 font-mono text-sm tabular-nums', over && 'text-destructive')}>
+                        {p.done}/{p.planned} ковшей
                       </span>
                     </div>
                     <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                      <div className={cn('h-full', over ? 'bg-destructive' : 'bg-primary')} style={{ width: `${pct}%` }} />
+                      <div className={cn('h-full', over ? 'bg-destructive' : 'bg-foreground/50')} style={{ width: `${pct}%` }} />
                     </div>
                     <span className="font-mono text-xs text-muted-foreground">
                       {formatTons(p.fedT)} / {formatTons(p.plannedT)} т

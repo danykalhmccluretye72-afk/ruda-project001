@@ -47,9 +47,9 @@ export function LoaderAltSwitch({
   }
 
   return (
-    <section aria-label={`Переход: ${otherLabel.toLowerCase()}`} className="flex flex-col gap-3 rounded-xl border-2 border-border bg-card p-4">
+    <section aria-label={`Переход: ${otherLabel.toLowerCase()}`} className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
       <div>
-        <p className="text-xs uppercase tracking-wide text-muted-foreground">{otherLabel} · {formatTons(total)} т</p>
+        <p className="text-sm text-muted-foreground">{otherLabel} · {formatTons(total)} т</p>
         <ul className="mt-2 flex flex-col gap-1">
           {altPlan.map((r) => (
             <li key={r.name} className="flex items-baseline justify-between gap-2 text-base">

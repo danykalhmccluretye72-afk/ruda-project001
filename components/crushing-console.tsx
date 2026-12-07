@@ -88,7 +88,7 @@ export function CrushingConsole({ loaderId, piles, extraPiles, currentId, target
       )}
 
       <div className="rounded-lg border border-border bg-card px-4 py-3">
-        <p className="text-xs uppercase tracking-wide text-muted-foreground">Прошлая запись</p>
+        <p className="text-sm text-muted-foreground">Прошлая запись</p>
         <p className="mt-1 flex items-baseline justify-between gap-2">
           <span className="truncate text-base">{previous?.label ?? '—'}</span>
           {previous && (
@@ -97,10 +97,10 @@ export function CrushingConsole({ loaderId, piles, extraPiles, currentId, target
         </p>
       </div>
 
-      <section aria-label="Подача на дробление" className="flex flex-col gap-4 rounded-xl border-2 border-primary bg-card p-5">
+      <section aria-label="Подача на дробление" className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5">
         <div>
-          <p className="text-xs uppercase tracking-wide text-primary">Подача на дробление</p>
-          <p className="mt-1 text-balance text-3xl font-bold leading-tight">{current?.name ?? 'План выполнен'}</p>
+          <p className="text-sm text-muted-foreground">Подача на дробление</p>
+          <p className="mt-1 text-balance text-4xl font-semibold leading-tight">{current?.name ?? 'План выполнен'}</p>
           {current && (
             <p className="mt-1 font-mono text-sm text-muted-foreground">
               ковш {current.done + 1} из {current.planned} · {formatTons(current.bucketWeightT)} т
@@ -122,7 +122,7 @@ export function CrushingConsole({ loaderId, piles, extraPiles, currentId, target
 
       <section aria-label="Съём с конуса" className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5">
         <div>
-          <p className="text-xs uppercase tracking-wide text-muted-foreground">Съём с конуса</p>
+          <p className="text-sm text-muted-foreground">Съём с конуса</p>
           <p className="mt-1 text-xl font-semibold">{target ? `на «${target.name}»` : 'Штабель не указан в плане'}</p>
           <p className="mt-1 font-mono text-sm text-muted-foreground">снято ковшей: {coneBuckets}</p>
         </div>
