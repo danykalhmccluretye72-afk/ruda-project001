@@ -5,7 +5,7 @@ import { bucketWeightFor, describeLoaderBucket } from '@/lib/bucket'
 import { upcoming } from '@/lib/bucket-sequence'
 import { formatTons } from '@/lib/utils'
 import { getLoaderCrushingState, getLoaderShiftState, getLoaders, getStockpiles } from '@/lib/queries'
-import { getAltPlanRows } from '@/lib/plan-switch'
+import { getActiveBlend, getAltPlanRows } from '@/lib/plan-switch'
 import { requireLoaderPage } from '@/lib/session'
 import { formatShift, getShift } from '@/lib/shift'
 
@@ -21,12 +21,13 @@ export default async function LoaderPage({
   const { loader: loaderParam, mode: modeParam } = await searchParams
   const mode = modeParam === 'crush' ? 'crush' : 'process'
   const shift = getShift(new Date())
-  const [machines, state, crushState, activePiles, altPlan] = await Promise.all([
+  const [machines, state, crushState, activePiles, altPlan, activeBlend] = await Promise.all([
     getLoaders({ activeOnly: true }),
     getLoaderShiftState(shift),
     mode === 'crush' ? getLoaderCrushingState(shift) : null,
     mode === 'crush' ? getStockpiles({ activeOnly: true }) : null,
     mode === 'crush' ? [] : getAltPlanRows(shift),
+    mode === 'crush' ? null : getActiveBlend(shift),
   ])
 
   if (machines.length === 0) {
@@ -107,6 +108,20 @@ export default async function LoaderPage({
       previous={last ? { name: last.stockpileName ?? '—', occurredAt: last.occurredAt } : null}
       mode={mode}
       altPlan={altPlan}
+      activeBlend={
+        activeBlend
+          ? {
+              kind: activeBlend.kind,
+              lastSwitch: activeBlend.lastSwitch
+                ? {
+                    at: activeBlend.lastSwitch.at.toISOString(),
+                    userName: activeBlend.lastSwitch.userName,
+                    reason: activeBlend.lastSwitch.reason,
+                  }
+                : null,
+            }
+          : null
+      }
       crushing={crushing}
     />
   )

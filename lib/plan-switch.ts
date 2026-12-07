@@ -97,6 +97,28 @@ export async function getAltPlanRows(key: ShiftKey) {
     .sort((a, b) => b.plannedT - a.plannedT)
 }
 
+export type ActiveBlend = {
+  kind: 'main' | 'alt'
+  lastSwitch: { at: Date; userName: string | null; reason: string } | null
+}
+
+/** Each switch swaps the blends, so an odd number of switches means the shift runs on the alternative. */
+export async function getActiveBlend(key: ShiftKey): Promise<ActiveBlend> {
+  await ensureTable()
+  const { rows } = await pool.query<{ total: string; at: Date | null; user_name: string | null; reason: string | null }>(
+    `select count(*) over () as total, at, user_name, reason
+     from shift_plan_switches where shift_date = $1::date and shift_no = $2
+     order by at desc limit 1`,
+    [key.date, key.shift],
+  )
+  const last = rows[0]
+  if (!last) return { kind: 'main', lastSwitch: null }
+  return {
+    kind: Number(last.total) % 2 === 1 ? 'alt' : 'main',
+    lastSwitch: last.at ? { at: last.at, userName: last.user_name, reason: last.reason ?? '' } : null,
+  }
+}
+
 export async function listPlanSwitches(keys: ShiftKey[]): Promise<PlanSwitchEntry[]> {
   if (!keys.length) return []
   await ensureTable()

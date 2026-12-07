@@ -32,6 +32,10 @@ type Props = {
   previous: { name: string; occurredAt: string } | null
   mode: 'process' | 'crush'
   altPlan?: { name: string; plannedT: number }[]
+  activeBlend?: {
+    kind: 'main' | 'alt'
+    lastSwitch: { at: string; userName: string | null; reason: string } | null
+  } | null
   crushing?: ReactNode
 }
 
@@ -47,8 +51,10 @@ export function LoaderConsole({
   previous,
   mode,
   altPlan = [],
+  activeBlend = null,
   crushing,
 }: Props) {
+  const onAlt = activeBlend?.kind === 'alt'
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [showOther, setShowOther] = useState(false)
@@ -116,6 +122,32 @@ export function LoaderConsole({
             </Link>
           ))}
         </nav>
+        {mode === 'process' && activeBlend && (
+          <div
+            role="status"
+            className={cn(
+              'flex flex-col gap-1 rounded-lg border-2 px-4 py-3',
+              onAlt ? 'border-primary bg-primary/10' : 'border-border bg-card',
+            )}
+          >
+            <p className="flex items-baseline justify-between gap-2">
+              <span className="text-xs uppercase tracking-wide text-muted-foreground">Работаем по</span>
+              {activeBlend.lastSwitch && (
+                <span className="font-mono text-xs text-muted-foreground">
+                  с {timeFmt.format(new Date(activeBlend.lastSwitch.at))}
+                </span>
+              )}
+            </p>
+            <p className={cn('text-lg font-semibold', onAlt && 'text-primary')}>
+              {onAlt ? 'Альтернативной шихте' : 'Основной шихте'}
+            </p>
+            {activeBlend.lastSwitch && (
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                {onAlt ? 'Переключил' : 'Вернул'} {activeBlend.lastSwitch.userName ?? 'неизвестно'}: {activeBlend.lastSwitch.reason}
+              </p>
+            )}
+          </div>
+        )}
       </header>
 
       {mode === 'crush' ? (
@@ -125,7 +157,7 @@ export function LoaderConsole({
           <p className="rounded-lg border border-border bg-card p-6 text-center text-muted-foreground">
             На текущую смену задание шихты не запланировано.
           </p>
-          <LoaderAltSwitch altPlan={altPlan} />
+          <LoaderAltSwitch altPlan={altPlan} onAlt={onAlt} />
         </>
       ) : (
         <>
@@ -227,7 +259,7 @@ export function LoaderConsole({
             </section>
           )}
 
-          <LoaderAltSwitch altPlan={altPlan} />
+          <LoaderAltSwitch altPlan={altPlan} onAlt={onAlt} />
 
           <section aria-label="По штабелям" className="rounded-lg border border-border bg-card">
             <ul className="divide-y divide-border">

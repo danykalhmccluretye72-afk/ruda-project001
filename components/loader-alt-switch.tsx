@@ -8,7 +8,14 @@ import { loaderSwitchToAltPlan } from '@/app/loader-actions'
 import { Button } from '@/components/ui/button'
 import { formatTons } from '@/lib/utils'
 
-export function LoaderAltSwitch({ altPlan }: { altPlan: { name: string; plannedT: number }[] }) {
+export function LoaderAltSwitch({
+  altPlan,
+  onAlt = false,
+}: {
+  altPlan: { name: string; plannedT: number }[]
+  onAlt?: boolean
+}) {
+  const otherLabel = onAlt ? 'Основная шихта' : 'Альтернативная шихта'
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
@@ -34,15 +41,15 @@ export function LoaderAltSwitch({ altPlan }: { altPlan: { name: string; plannedT
     return (
       <Button variant="outline" className="h-14 w-full text-base" onClick={() => setOpen(true)}>
         <Shuffle className="size-5" aria-hidden="true" />
-        Основная шихта не исполнима
+        {onAlt ? 'Вернуться к основной шихте' : 'Основная шихта не исполнима'}
       </Button>
     )
   }
 
   return (
-    <section aria-label="Переход на альтернативную шихту" className="flex flex-col gap-3 rounded-xl border-2 border-border bg-card p-4">
+    <section aria-label={`Переход: ${otherLabel.toLowerCase()}`} className="flex flex-col gap-3 rounded-xl border-2 border-border bg-card p-4">
       <div>
-        <p className="text-xs uppercase tracking-wide text-muted-foreground">Альтернативная шихта · {formatTons(total)} т</p>
+        <p className="text-xs uppercase tracking-wide text-muted-foreground">{otherLabel} · {formatTons(total)} т</p>
         <ul className="mt-2 flex flex-col gap-1">
           {altPlan.map((r) => (
             <li key={r.name} className="flex items-baseline justify-between gap-2 text-base">
@@ -53,7 +60,9 @@ export function LoaderAltSwitch({ altPlan }: { altPlan: { name: string; plannedT
         </ul>
       </div>
       <label className="flex flex-col gap-1.5 text-sm">
-        <span className="font-medium">Почему основная шихта не может быть исполнена</span>
+        <span className="font-medium">
+          {onAlt ? 'Почему возвращаемся к основной шихте' : 'Почему основная шихта не может быть исполнена'}
+        </span>
         <textarea
           value={reason}
           onChange={(e) => setReason(e.target.value)}
