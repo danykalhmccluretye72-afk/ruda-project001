@@ -22,7 +22,10 @@ export async function GET(request: Request) {
   const date = parseShiftKey(search.get('date') ?? undefined, '1')?.date
   if (!date) return new Response('Неверная дата', { status: 400 })
 
-  const report = await buildDailyReport(date, { hideArchive: search.get('archive') !== '1' })
+  const report = await buildDailyReport(date, {
+    hideArchive: search.get('archive') !== '1',
+    includeHistorical: search.get('hist') === '1',
+  })
   const { s1, s2, day } = report.shifts
   const lines: string[] = [cell(`Суточный отчёт за ${formatShiftDate(date)}, время Хабаровска`), '']
 

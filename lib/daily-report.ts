@@ -31,22 +31,22 @@ function sum(a: FeedTotals, b: FeedTotals): FeedTotals {
 
 export async function buildDailyReport(
   date: string,
-  { hideArchive = false }: { hideArchive?: boolean } = {},
+  { hideArchive = false, includeHistorical = false }: { hideArchive?: boolean; includeHistorical?: boolean } = {},
 ): Promise<DailyReport> {
   const k1: ShiftKey = { date, shift: 1 }
   const k2: ShiftKey = { date, shift: 2 }
   const [balances, feed1, feed2, plan1, plan2] = await Promise.all([
-    getDailyBalanceReport(date),
+    getDailyBalanceReport(date, { includeHistorical }),
     getShiftFeedReport(k1),
     getShiftFeedReport(k2),
     getShiftPlan(k1),
     getShiftPlan(k2),
   ])
 
-  // balances уже без исторических штабелей, поэтому подача по ним тоже отсекается.
+  // Исторические штабели попадают в balances только при includeHistorical, иначе подача по ним отсекается.
   const names = new Map(balances.map((b) => [b.id, b.name]))
   const known = new Set(balances.map((b) => b.id))
-  const archived = new Set(balances.filter((b) => !b.isActive).map((b) => b.id))
+  const archived = new Set(balances.filter((b) => !b.isActive && !b.isHistorical).map((b) => b.id))
   const visible = (id: number) => known.has(id) && (!hideArchive || !archived.has(id))
   const rows = new Map<number, { s1: FeedTotals; s2: FeedTotals }>()
   const row = (id: number) => {
@@ -83,9 +83,11 @@ export async function buildDailyReport(
     date,
     shifts: { s1, s2, day: sum(s1, s2) },
     feedRows,
-    balanceRows: balances.filter(
-      (r) => r.isActive || (!hideArchive && (r.opening !== 0 || r.closing !== 0)),
-    ),
+    balanceRows: balances.filter((r) => {
+      const hasData = r.opening !== 0 || r.closing !== 0 || r.fed !== 0 || r.received !== 0
+      if (r.isHistorical) return hasData
+      return r.isActive || (!hideArchive && hasData)
+    }),
   }
 }
 

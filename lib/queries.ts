@@ -182,6 +182,7 @@ export type ShiftBalanceRow = {
   id: number
   name: string
   isActive: boolean
+  isHistorical: boolean
   auGrade: number
   opening: number
   received: number
@@ -200,10 +201,13 @@ export async function getShiftBalanceReport(key: ShiftKey): Promise<ShiftBalance
 }
 
 /** Остатки на начало смены 1 и конец смены 2 и движение за сутки. */
-export async function getDailyBalanceReport(date: string): Promise<ShiftBalanceRow[]> {
+export async function getDailyBalanceReport(
+  date: string,
+  options: { includeHistorical?: boolean } = {},
+): Promise<ShiftBalanceRow[]> {
   const { start } = shiftBounds({ date, shift: 1 })
   const { end } = shiftBounds({ date, shift: 2 })
-  return getPeriodBalanceReport(start, end)
+  return getPeriodBalanceReport(start, end, options)
 }
 
 /** Остатки на начало/конец произвольного периода [start, end) с движением за период. */
@@ -221,6 +225,7 @@ export async function getPeriodBalanceReport(
       id: c.id,
       name: c.name,
       isActive: c.isActive,
+      isHistorical: c.isHistorical,
       auGrade: c.auGrade,
       opening: o?.balance ?? c.initialTonnage,
       received: c.received - (o?.received ?? 0),

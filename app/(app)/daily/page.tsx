@@ -1,5 +1,5 @@
 import { Download } from 'lucide-react'
-import { ArchiveToggle, DayPicker, PrintButton } from '@/components/day-picker'
+import { ArchiveToggle, DayPicker, PrintButton, reportQuery } from '@/components/day-picker'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -45,7 +45,7 @@ function FeedCells({ t, strong }: { t: FeedTotals; strong?: boolean }) {
 export default async function DailyReportPage({
   searchParams,
 }: {
-  searchParams: Promise<{ date?: string; archive?: string }>
+  searchParams: Promise<{ date?: string; archive?: string; hist?: string }>
 }) {
   const user = await requireViewerPage()
   const showSurvey = canViewSurvey(user.role)
@@ -53,8 +53,9 @@ export default async function DailyReportPage({
   const today = getShift(new Date()).date
   const date = parseShiftKey(params.date, '1')?.date ?? today
   const hideArchive = params.archive !== '1'
-  const query = hideArchive ? '' : '&archive=1'
-  const report = await buildDailyReport(date, { hideArchive })
+  const showHistorical = params.hist === '1'
+  const query = reportQuery({ hideArchive, showHistorical })
+  const report = await buildDailyReport(date, { hideArchive, includeHistorical: showHistorical })
   const { s1, s2, day } = report.shifts
 
   const bal = report.balanceRows.reduce(
@@ -86,7 +87,7 @@ export default async function DailyReportPage({
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4 print:hidden">
         <DayPicker path="/daily" value={date} today={today} query={query} />
         <div className="flex flex-wrap items-center gap-2">
-          <ArchiveToggle path="/daily" date={date} hideArchive={hideArchive} />
+          <ArchiveToggle path="/daily" date={date} hideArchive={hideArchive} showHistorical={showHistorical} />
           <PrintButton />
           <Button asChild>
             <a href={`/api/reports/daily?date=${date}${query}`} download>
