@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { dailyReportQuery } from '@/lib/daily-query'
 import { shiftDateOffset } from '@/lib/shift'
 
 export function DayPicker({
@@ -55,10 +56,6 @@ export function DayPicker({
   )
 }
 
-export function reportQuery({ hideArchive, showHistorical }: { hideArchive: boolean; showHistorical: boolean }) {
-  return `${hideArchive ? '' : '&archive=1'}${showHistorical ? '&hist=1' : ''}`
-}
-
 export function ArchiveToggle({
   path,
   date,
@@ -72,7 +69,7 @@ export function ArchiveToggle({
 }) {
   const router = useRouter()
   const go = (next: { hideArchive: boolean; showHistorical: boolean }) =>
-    router.push(`${path}?date=${date}${reportQuery(next)}`)
+    router.push(`${path}?date=${date}${dailyReportQuery(next)}`)
   const box = 'flex h-9 cursor-pointer items-center gap-2 rounded-md border border-input px-3 text-sm'
   return (
     <>

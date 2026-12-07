@@ -1,5 +1,6 @@
 import { Download } from 'lucide-react'
-import { ArchiveToggle, DayPicker, PrintButton, reportQuery } from '@/components/day-picker'
+import { ArchiveToggle, DayPicker, PrintButton } from '@/components/day-picker'
+import { dailyReportQuery } from '@/lib/daily-query'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -54,7 +55,7 @@ export default async function DailyReportPage({
   const date = parseShiftKey(params.date, '1')?.date ?? today
   const hideArchive = params.archive !== '1'
   const showHistorical = params.hist === '1'
-  const query = reportQuery({ hideArchive, showHistorical })
+  const query = dailyReportQuery({ hideArchive, showHistorical })
   const report = await buildDailyReport(date, { hideArchive, includeHistorical: showHistorical })
   const { s1, s2, day } = report.shifts
 
