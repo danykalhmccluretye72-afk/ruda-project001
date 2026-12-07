@@ -6,8 +6,9 @@ import { z } from 'zod'
 import { db } from '@/lib/db'
 import { crushingPlanTargets, loaders, oreFeeds, stockpiles } from '@/lib/db/schema'
 import { syncLoaderCrushing } from '@/lib/loader-crushing'
-import { assertLoaderOperator } from '@/lib/session'
-import { getShift } from '@/lib/shift'
+import { assertLoaderOperator, assertOperator } from '@/lib/session'
+import { getShift, parseShiftKey } from '@/lib/shift'
+import { formatTons } from '@/lib/utils'
 import { bucketWeightFor, missingBucketDataMessage } from '@/lib/bucket'
 import { toLoader } from '@/lib/queries'
 
@@ -184,6 +185,70 @@ export async function recordConeOut(loaderId: number): Promise<LoaderActionState
     .where(and(eq(crushingPlanTargets.shiftDate, shift.date), eq(crushingPlanTargets.shiftNo, shift.shift)))
   if (!target) return { ok: false, message: 'В плане дробления не указан штабель для дроблёной руды' }
   return recordCrushingBucket('cone_out', target.id, machineId.data)
+}
+
+const editCrushingSchema = z.object({
+  kind: z.enum(['crush_feed', 'cone_out']),
+  stockpileId: idSchema,
+  buckets: z.coerce.number().min(0).max(10000).multipleOf(0.5),
+  weight: z.coerce.number().positive().max(100),
+})
+
+/**
+ * Корректировка фактической подачи на дробление (или съёма с конуса) за смену по штабелю.
+ * Записи группы заменяются одной итоговой, затем дробление смены пересчитывается.
+ */
+export async function editShiftCrushing(
+  _prev: { ok: boolean; message: string } | null,
+  formData: FormData,
+): Promise<{ ok: boolean; message: string }> {
+  await assertOperator()
+  const key = parseShiftKey(String(formData.get('date') ?? ''), String(formData.get('shift') ?? ''))
+  if (!key) return { ok: false, message: 'Некорректная смена' }
+  const parsed = editCrushingSchema.safeParse({
+    kind: formData.get('kind'),
+    stockpileId: formData.get('stockpileId'),
+    buckets: String(formData.get('buckets') ?? '').replace(',', '.'),
+    weight: String(formData.get('weight') ?? '').replace(',', '.'),
+  })
+  if (!parsed.success) return { ok: false, message: 'Проверьте ковши (шаг 0,5) и вес ковша' }
+  const { kind, stockpileId, buckets, weight } = parsed.data
+
+  const groupWhere = and(
+    eq(oreFeeds.shiftDate, key.date),
+    eq(oreFeeds.shiftNo, key.shift),
+    eq(oreFeeds.feedKind, kind),
+    eq(oreFeeds.stockpileId, stockpileId),
+  )
+  const existing = await db
+    .select()
+    .from(oreFeeds)
+    .where(groupWhere)
+    .orderBy(desc(oreFeeds.occurredAt), desc(oreFeeds.id))
+  if (existing.length === 0) return { ok: false, message: 'Записей для корректировки не найдено' }
+  const last = existing[0]
+
+  await db.transaction(async (tx) => {
+    await tx.delete(oreFeeds).where(groupWhere)
+    if (buckets > 0) {
+      await tx.insert(oreFeeds).values({
+        stockpileId,
+        loaderId: last.loaderId,
+        loader: last.loader,
+        occurredAt: last.occurredAt,
+        bucketCount: buckets,
+        bucketWeightT: weight.toFixed(3),
+        auGrade: last.auGrade,
+        shiftDate: key.date,
+        shiftNo: key.shift,
+        feedKind: kind,
+        note: `${kind === 'crush_feed' ? 'Подача на дробление' : 'Съём с конуса'}: скорректировано`,
+      })
+    }
+    await syncLoaderCrushing(tx, key)
+  })
+  revalidatePath('/', 'layout')
+  return { ok: true, message: `Скорректировано: ${formatTons(buckets * weight)} т, дробление пересчитано` }
 }
 
 /** Отменить последнюю подачу на дробление или съём с конуса этого погрузчика в текущей смене. */
