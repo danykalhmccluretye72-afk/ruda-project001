@@ -17,6 +17,7 @@ import {
   LayoutGrid,
   LogOut,
   Mountain,
+  Send,
   Settings,
   Truck,
   Users,
@@ -55,7 +56,10 @@ const groups: { title: string; links: NavLink[] }[] = [
   },
   {
     title: 'Администрирование',
-    links: [{ href: '/admin/users', label: 'Пользователи', icon: Users, roles: ['admin'] }],
+    links: [
+      { href: '/admin/users', label: 'Пользователи', icon: Users, roles: ['admin'] },
+      { href: '/admin/telegram', label: 'Отчёт в Telegram', icon: Send, roles: ['admin'] },
+    ],
   },
 ]
 
