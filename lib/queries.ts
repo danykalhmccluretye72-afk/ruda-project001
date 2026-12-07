@@ -4,6 +4,8 @@ import { db } from './db'
 import {
   crushingLines,
   crushingOps,
+  crushingPlans,
+  crushingPlanTargets,
   kirankanAdjustments,
   kirankanReceipts,
   kirankanShipments,
@@ -18,31 +20,60 @@ import {
   stockpiles,
 } from './db/schema'
 import { shiftBounds, type ShiftKey, type ShiftNo } from './shift'
+import { parseBucketMode, type LoaderBucket } from './bucket'
+import { processingFeed } from './feed-kinds'
 
 export type Stockpile = {
   id: number
   name: string
   initialTonnage: number
   auGrade: number
+  bulkDensity: number | null
+  bucketWeightT: number | null
   isActive: boolean
+  isHistorical: boolean
+  createdAt: Date
 }
 
-export async function getStockpiles(options: { activeOnly?: boolean } = {}): Promise<Stockpile[]> {
+/** По умолчанию исторические штабели исключены — они видны только во вкладке «Исторические данные». */
+export async function getStockpiles(
+  options: { activeOnly?: boolean; includeHistorical?: boolean; historicalOnly?: boolean } = {},
+): Promise<Stockpile[]> {
+  const historyFilter = options.historicalOnly
+    ? eq(stockpiles.isHistorical, true)
+    : options.includeHistorical
+      ? undefined
+      : eq(stockpiles.isHistorical, false)
   const rows = await db
     .select()
     .from(stockpiles)
-    .where(options.activeOnly ? eq(stockpiles.isActive, true) : undefined)
+    .where(and(options.activeOnly ? eq(stockpiles.isActive, true) : undefined, historyFilter))
     .orderBy(asc(stockpiles.name))
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
     initialTonnage: Number(r.initialTonnage),
     auGrade: Number(r.auGrade),
+    bulkDensity: r.bulkDensity == null ? null : Number(r.bulkDensity),
+    bucketWeightT: r.bucketWeightT == null ? null : Number(r.bucketWeightT),
     isActive: r.isActive,
+    isHistorical: r.isHistorical,
+    createdAt: r.createdAt,
   }))
 }
 
-export type Loader = { id: number; name: string; bucketWeightT: number; isActive: boolean }
+export type Loader = LoaderBucket & { id: number; name: string; isActive: boolean }
+
+export function toLoader(r: typeof loaders.$inferSelect): Loader {
+  return {
+    id: r.id,
+    name: r.name,
+    bucketMode: parseBucketMode(r.bucketMode),
+    bucketWeightT: Number(r.bucketWeightT),
+    bucketVolumeM3: r.bucketVolumeM3 == null ? null : Number(r.bucketVolumeM3),
+    isActive: r.isActive,
+  }
+}
 
 export async function getLoaders(options: { activeOnly?: boolean } = {}): Promise<Loader[]> {
   const rows = await db
@@ -50,7 +81,7 @@ export async function getLoaders(options: { activeOnly?: boolean } = {}): Promis
     .from(loaders)
     .where(options.activeOnly ? eq(loaders.isActive, true) : undefined)
     .orderBy(asc(loaders.name))
-  return rows.map((r) => ({ id: r.id, name: r.name, bucketWeightT: Number(r.bucketWeightT), isActive: r.isActive }))
+  return rows.map(toLoader)
 }
 
 export type StockpileBalance = Stockpile & {
@@ -63,12 +94,16 @@ export type StockpileBalance = Stockpile & {
   balance: number
 }
 
-const crushLineTonnage = sql<string>`coalesce(sum(${crushingLines.bucketCount} * ${crushingOps.bucketWeightT}), 0)`
+export const crushLineWeight = sql`coalesce(${crushingLines.bucketWeightT}, ${crushingOps.bucketWeightT})`
+const crushLineTonnage = sql<string>`coalesce(sum(${crushingLines.bucketCount} * ${crushLineWeight}), 0)`
 
 /** Остатки по штабелям. `until` — учитывать только движения строго раньше этого момента. */
-export async function getBalances(until?: Date): Promise<StockpileBalance[]> {
+export async function getBalances(
+  until?: Date,
+  options: { includeHistorical?: boolean; historicalOnly?: boolean } = {},
+): Promise<StockpileBalance[]> {
   const [piles, receiptTotals, feedTotals, crushInTotals, crushOutTotals, closureTotals, adjustTotals] = await Promise.all([
-    getStockpiles(),
+    getStockpiles(options),
     db
       .select({ stockpileId: oreReceipts.stockpileId, total: sql<string>`coalesce(sum(${oreReceipts.netWeightT}), 0)` })
       .from(oreReceipts)
@@ -80,7 +115,7 @@ export async function getBalances(until?: Date): Promise<StockpileBalance[]> {
         total: sql<string>`coalesce(sum(${oreFeeds.bucketCount} * ${oreFeeds.bucketWeightT}), 0)`,
       })
       .from(oreFeeds)
-      .where(until ? lt(oreFeeds.occurredAt, until) : undefined)
+      .where(and(processingFeed, until ? lt(oreFeeds.occurredAt, until) : undefined))
       .groupBy(oreFeeds.stockpileId),
     db
       .select({ stockpileId: crushingOps.targetStockpileId, total: crushLineTonnage })
@@ -129,6 +164,8 @@ export async function getBalances(until?: Date): Promise<StockpileBalance[]> {
     const crushedIn = inMap.get(p.id) ?? 0
     const crushedOut = outMap.get(p.id) ?? 0
     const adjusted = adjMap.get(p.id) ?? 0
+    // Начальный остаток действует с момента заведения штабеля, а не задним числом.
+    const initial = !until || p.createdAt < until ? p.initialTonnage : 0
     return {
       ...p,
       received,
@@ -136,7 +173,7 @@ export async function getBalances(until?: Date): Promise<StockpileBalance[]> {
       crushedIn,
       crushedOut,
       adjusted,
-      balance: p.initialTonnage + received + crushedIn - fed - crushedOut + adjusted,
+      balance: initial + received + crushedIn - fed - crushedOut + adjusted,
     }
   })
 }
@@ -145,12 +182,15 @@ export type ShiftBalanceRow = {
   id: number
   name: string
   isActive: boolean
+  isHistorical: boolean
   auGrade: number
   opening: number
   received: number
   crushedIn: number
   crushedOut: number
   fed: number
+  /** Маркшейдерская корректировка за период — отдельно, не входит в поступление и подачу */
+  adjusted: number
   closing: number
 }
 
@@ -161,14 +201,23 @@ export async function getShiftBalanceReport(key: ShiftKey): Promise<ShiftBalance
 }
 
 /** Остатки на начало смены 1 и конец смены 2 и движение за сутки. */
-export async function getDailyBalanceReport(date: string): Promise<ShiftBalanceRow[]> {
+export async function getDailyBalanceReport(
+  date: string,
+  options: { includeHistorical?: boolean } = {},
+): Promise<ShiftBalanceRow[]> {
   const { start } = shiftBounds({ date, shift: 1 })
   const { end } = shiftBounds({ date, shift: 2 })
-  return getPeriodBalanceReport(start, end)
+  return getPeriodBalanceReport(start, end, options)
 }
 
-async function getPeriodBalanceReport(start: Date, end: Date): Promise<ShiftBalanceRow[]> {
-  const [opening, closing] = await Promise.all([getBalances(start), getBalances(end)])
+/** Остатки на начало/конец произвольного периода [start, end) с движением за период. */
+export async function getPeriodBalanceReport(
+  start: Date,
+  end: Date,
+  options: { includeHistorical?: boolean } = {},
+): Promise<ShiftBalanceRow[]> {
+  // По умолчанию исторические штабели исключены; отчёты включают их только по явной опции.
+  const [opening, closing] = await Promise.all([getBalances(start, options), getBalances(end, options)])
   const openMap = new Map(opening.map((b) => [b.id, b]))
   return closing.map((c) => {
     const o = openMap.get(c.id)
@@ -176,12 +225,14 @@ async function getPeriodBalanceReport(start: Date, end: Date): Promise<ShiftBala
       id: c.id,
       name: c.name,
       isActive: c.isActive,
+      isHistorical: c.isHistorical,
       auGrade: c.auGrade,
       opening: o?.balance ?? c.initialTonnage,
       received: c.received - (o?.received ?? 0),
       crushedIn: c.crushedIn - (o?.crushedIn ?? 0),
       crushedOut: c.crushedOut - (o?.crushedOut ?? 0),
       fed: c.fed - (o?.fed ?? 0),
+      adjusted: c.adjusted - (o?.adjusted ?? 0),
       closing: c.balance,
     }
   })
@@ -211,6 +262,7 @@ export async function getRecentCrushing(limit = 50) {
       opId: crushingLines.opId,
       sourceName: stockpiles.name,
       bucketCount: crushingLines.bucketCount,
+      bucketWeightT: crushingLines.bucketWeightT,
       auGrade: crushingLines.auGrade,
     })
     .from(crushingLines)
@@ -225,7 +277,8 @@ export async function getRecentCrushing(limit = 50) {
       .map((l) => ({
         name: l.sourceName ?? '—',
         buckets: l.bucketCount,
-        tonnage: l.bucketCount * bucketWeightT,
+        bucketWeightT: l.bucketWeightT == null ? bucketWeightT : Number(l.bucketWeightT),
+        tonnage: l.bucketCount * (l.bucketWeightT == null ? bucketWeightT : Number(l.bucketWeightT)),
         auGrade: Number(l.auGrade),
       }))
     const tonnage = sources.reduce((s, l) => s + l.tonnage, 0)
@@ -268,7 +321,7 @@ const bucketsExpr = sql<string>`coalesce(sum(${oreFeeds.bucketCount}), 0)`
 const metalExpr = sql<string>`coalesce(sum(${oreFeeds.bucketCount} * ${oreFeeds.bucketWeightT} * ${oreFeeds.auGrade}), 0)`
 
 export async function getShiftFeedReport(key: ShiftKey): Promise<ShiftFeedReport> {
-  const where = and(eq(oreFeeds.shiftDate, key.date), eq(oreFeeds.shiftNo, key.shift))
+  const where = and(processingFeed, eq(oreFeeds.shiftDate, key.date), eq(oreFeeds.shiftNo, key.shift))
   const [byPile, byLoader] = await Promise.all([
     db
       .select({
@@ -336,7 +389,7 @@ export async function getShiftHistory(limit = 14): Promise<ShiftSummaryRow[]> {
         metal: metalExpr,
       })
       .from(oreFeeds)
-      .where(sql`${oreFeeds.shiftDate} is not null`)
+      .where(and(processingFeed, sql`${oreFeeds.shiftDate} is not null`))
       .groupBy(oreFeeds.shiftDate, oreFeeds.shiftNo)
       .orderBy(desc(oreFeeds.shiftDate), desc(oreFeeds.shiftNo))
       .limit(limit),
@@ -409,6 +462,7 @@ export async function getRecentFeeds(limit = 100) {
     .from(oreFeeds)
     .leftJoin(stockpiles, eq(stockpiles.id, oreFeeds.stockpileId))
     .leftJoin(loaders, eq(loaders.id, oreFeeds.loaderId))
+    .where(processingFeed)
     .orderBy(desc(oreFeeds.occurredAt), desc(oreFeeds.id))
     .limit(limit)
   return rows.map((r) => {
@@ -427,10 +481,28 @@ export async function getRecentFeeds(limit = 100) {
 export async function getCurrentShiftBalances(key: ShiftKey): Promise<StockpileBalance[]> {
   const { start, end } = shiftBounds(key)
   const until = end.getTime() > Date.now() ? undefined : end
-  const [now, opening] = await Promise.all([getBalances(until), getBalances(start)])
+  // В прошлых сменах показываем и штабели, которые позже ушли в историю, — иначе их остатки «пропадают».
+  const options = { includeHistorical: Boolean(until) }
+  const [closing, opening] = await Promise.all([getBalances(until, options), getBalances(start, options)])
   const openingById = new Map(opening.map((b) => [b.id, b]))
-  return now.map((b) => {
+  const movedOrHeld = (b: StockpileBalance) => {
     const o = openingById.get(b.id)
+    return (
+      Math.abs(b.balance) > 0.0005 ||
+      Math.abs(o?.balance ?? 0) > 0.0005 ||
+      b.received !== (o?.received ?? 0) ||
+      b.fed !== (o?.fed ?? 0) ||
+      b.crushedIn !== (o?.crushedIn ?? 0) ||
+      b.crushedOut !== (o?.crushedOut ?? 0) ||
+      b.adjusted !== (o?.adjusted ?? 0)
+    )
+  }
+  const visible = closing.filter(
+    (b) => b.createdAt < end && (!b.isHistorical || movedOrHeld(b)),
+  )
+  return visible.map((b) => {
+    const o = openingById.get(b.id)
+    // Маркшейдерские корректировки не смешиваются с поступлением и подачей; `adjusted` — за выбранную смену.
     return {
       ...b,
       received: b.received - (o?.received ?? 0),
@@ -451,12 +523,17 @@ export type KirankanBalance = KirankanStockpile & {
   balance: number
 }
 
-export async function getKirankanStockpiles(): Promise<KirankanStockpile[]> {
-  const rows = await db.select().from(kirankanStockpiles).orderBy(asc(kirankanStockpiles.name))
+/** По умолчанию — только штабели в обороте; исторические показываются отдельным блоком на вкладке Киранкан. */
+export async function getKirankanStockpiles({ historical = false } = {}): Promise<KirankanStockpile[]> {
+  const rows = await db
+    .select()
+    .from(kirankanStockpiles)
+    .where(eq(kirankanStockpiles.isHistorical, historical))
+    .orderBy(asc(kirankanStockpiles.name))
   return rows.map((r) => ({ id: r.id, name: r.name, auGrade: Number(r.auGrade) }))
 }
 
-async function kirankanTotals(from?: Date, to?: Date) {
+export async function kirankanTotals(from?: Date, to?: Date) {
   const range = (
     col:
       | typeof kirankanReceipts.occurredAt
@@ -678,6 +755,7 @@ export type BlendRange = {
 /** Плановая и фактическая шихта по штабелям, отсуммированная за диапазон дат и выбранные смены */
 export async function getBlendRange(from: string, to: string, shifts: ShiftNo[]): Promise<BlendRange> {
   const feedWhere = and(
+    processingFeed,
     gte(oreFeeds.shiftDate, from),
     sql`${oreFeeds.shiftDate} <= ${to}`,
     inArray(oreFeeds.shiftNo, shifts),
@@ -743,4 +821,212 @@ export async function getStockpileAdjustments(limit = 50): Promise<StockpileAdju
     .orderBy(desc(stockpileAdjustments.occurredAt))
     .limit(limit)
   return rows.map((r) => ({ ...r, stockpileName: r.stockpileName ?? '—', deltaT: Number(r.deltaT) }))
+}
+
+export type LoaderShiftPlanRow = {
+  stockpileId: number
+  name: string
+  auGrade: number
+  bulkDensity: number | null
+  bucketWeightT: number | null
+  plannedT: number
+  fedT: number
+}
+export type LoaderShiftFeed = {
+  id: number
+  stockpileId: number
+  stockpileName: string | null
+  bucketCount: number
+  loaderId: number | null
+  occurredAt: string
+}
+
+/** Задание шихты на смену и фактическая подача ковшами (без дробления — это не подача). */
+export async function getLoaderShiftState(key: ShiftKey): Promise<{ rows: LoaderShiftPlanRow[]; recent: LoaderShiftFeed[] }> {
+  const shiftFilter = and(
+    eq(oreFeeds.feedKind, 'process'),
+    eq(oreFeeds.shiftDate, key.date),
+    eq(oreFeeds.shiftNo, key.shift),
+  )
+  const [plans, fedTotals, recent] = await Promise.all([
+    db
+      .select({
+        stockpileId: shiftPlans.stockpileId,
+        plannedT: shiftPlans.plannedT,
+        name: stockpiles.name,
+        auGrade: stockpiles.auGrade,
+        bulkDensity: stockpiles.bulkDensity,
+        bucketWeightT: stockpiles.bucketWeightT,
+      })
+      .from(shiftPlans)
+      .innerJoin(stockpiles, eq(stockpiles.id, shiftPlans.stockpileId))
+      .where(and(eq(shiftPlans.shiftDate, key.date), eq(shiftPlans.shiftNo, key.shift))),
+    db
+      .select({
+        stockpileId: oreFeeds.stockpileId,
+        fedT: sql<string>`coalesce(sum(${oreFeeds.bucketCount} * ${oreFeeds.bucketWeightT}), 0)`,
+      })
+      .from(oreFeeds)
+      .where(shiftFilter)
+      .groupBy(oreFeeds.stockpileId),
+    db
+      .select({
+        id: oreFeeds.id,
+        stockpileId: oreFeeds.stockpileId,
+        stockpileName: stockpiles.name,
+        bucketCount: oreFeeds.bucketCount,
+        loaderId: oreFeeds.loaderId,
+        occurredAt: oreFeeds.occurredAt,
+      })
+      .from(oreFeeds)
+      .leftJoin(stockpiles, eq(stockpiles.id, oreFeeds.stockpileId))
+      .where(shiftFilter)
+      .orderBy(desc(oreFeeds.occurredAt), desc(oreFeeds.id))
+      .limit(5),
+  ])
+  const fed = new Map(fedTotals.map((r) => [r.stockpileId, Number(r.fedT)]))
+  const rows = plans
+    .map((p) => ({
+      stockpileId: p.stockpileId,
+      name: p.name,
+      auGrade: Number(p.auGrade),
+      bulkDensity: p.bulkDensity == null ? null : Number(p.bulkDensity),
+      bucketWeightT: p.bucketWeightT == null ? null : Number(p.bucketWeightT),
+      plannedT: Number(p.plannedT),
+      fedT: fed.get(p.stockpileId) ?? 0,
+    }))
+    .filter((r) => r.plannedT > 0)
+    .sort((a, b) => b.plannedT - a.plannedT || a.name.localeCompare(b.name, 'ru'))
+  return { rows, recent: recent.map((r) => ({ ...r, occurredAt: r.occurredAt.toISOString() })) }
+}
+
+export type CrushingPlan = { targetId: number | null; plan: Map<number, number> }
+
+export async function getCrushingPlan(key: ShiftKey): Promise<CrushingPlan> {
+  const [rows, [target]] = await Promise.all([
+    db
+      .select({ stockpileId: crushingPlans.stockpileId, plannedT: crushingPlans.plannedT })
+      .from(crushingPlans)
+      .where(and(eq(crushingPlans.shiftDate, key.date), eq(crushingPlans.shiftNo, key.shift))),
+    db
+      .select({ id: crushingPlanTargets.targetStockpileId })
+      .from(crushingPlanTargets)
+      .where(and(eq(crushingPlanTargets.shiftDate, key.date), eq(crushingPlanTargets.shiftNo, key.shift))),
+  ])
+  return { targetId: target?.id ?? null, plan: new Map(rows.map((r) => [r.stockpileId, Number(r.plannedT)])) }
+}
+
+export type LoaderCrushingState = {
+  target: { id: number; name: string; bulkDensity: number | null; bucketWeightT: number | null } | null
+  rows: LoaderShiftPlanRow[]
+  coneT: number
+  coneBuckets: number
+  recent: { id: number; kind: string; stockpileName: string | null; occurredAt: string }[]
+}
+
+/** План дробления смены и факт пульта: подано в бункер по штабелям и снято с конуса. */
+export async function getLoaderCrushingState(key: ShiftKey): Promise<LoaderCrushingState> {
+  const shiftFilter = (kind: 'crush_feed' | 'cone_out') =>
+    and(eq(oreFeeds.feedKind, kind), eq(oreFeeds.shiftDate, key.date), eq(oreFeeds.shiftNo, key.shift))
+  const [plans, [target], fedTotals, [cone], recent] = await Promise.all([
+    db
+      .select({
+        stockpileId: crushingPlans.stockpileId,
+        plannedT: crushingPlans.plannedT,
+        name: stockpiles.name,
+        auGrade: stockpiles.auGrade,
+        bulkDensity: stockpiles.bulkDensity,
+        bucketWeightT: stockpiles.bucketWeightT,
+      })
+      .from(crushingPlans)
+      .innerJoin(stockpiles, eq(stockpiles.id, crushingPlans.stockpileId))
+      .where(and(eq(crushingPlans.shiftDate, key.date), eq(crushingPlans.shiftNo, key.shift))),
+    db
+      .select({
+        id: stockpiles.id,
+        name: stockpiles.name,
+        bulkDensity: stockpiles.bulkDensity,
+        bucketWeightT: stockpiles.bucketWeightT,
+      })
+      .from(crushingPlanTargets)
+      .innerJoin(stockpiles, eq(stockpiles.id, crushingPlanTargets.targetStockpileId))
+      .where(and(eq(crushingPlanTargets.shiftDate, key.date), eq(crushingPlanTargets.shiftNo, key.shift))),
+    db
+      .select({ stockpileId: oreFeeds.stockpileId, fedT: tonnageExpr })
+      .from(oreFeeds)
+      .where(shiftFilter('crush_feed'))
+      .groupBy(oreFeeds.stockpileId),
+    db.select({ tons: tonnageExpr, buckets: bucketsExpr }).from(oreFeeds).where(shiftFilter('cone_out')),
+    db
+      .select({
+        id: oreFeeds.id,
+        kind: oreFeeds.feedKind,
+        stockpileName: stockpiles.name,
+        occurredAt: oreFeeds.occurredAt,
+      })
+      .from(oreFeeds)
+      .leftJoin(stockpiles, eq(stockpiles.id, oreFeeds.stockpileId))
+      .where(
+        and(
+          inArray(oreFeeds.feedKind, ['crush_feed', 'cone_out']),
+          eq(oreFeeds.shiftDate, key.date),
+          eq(oreFeeds.shiftNo, key.shift),
+        ),
+      )
+      .orderBy(desc(oreFeeds.occurredAt), desc(oreFeeds.id))
+      .limit(5),
+  ])
+  const fed = new Map(fedTotals.map((r) => [r.stockpileId, Number(r.fedT)]))
+  const planned = new Map(plans.map((p) => [p.stockpileId, p]))
+  const rows: LoaderShiftPlanRow[] = plans
+    .filter((p) => Number(p.plannedT) > 0 || fed.has(p.stockpileId))
+    .map((p) => ({
+      stockpileId: p.stockpileId,
+      name: p.name,
+      auGrade: Number(p.auGrade),
+      bulkDensity: p.bulkDensity == null ? null : Number(p.bulkDensity),
+      bucketWeightT: p.bucketWeightT == null ? null : Number(p.bucketWeightT),
+      plannedT: Number(p.plannedT),
+      fedT: fed.get(p.stockpileId) ?? 0,
+    }))
+  // Подача со штабеля вне плана (через «Другой штабель») тоже должна быть видна.
+  const extraIds = [...fed.keys()].filter((id) => !planned.has(id))
+  if (extraIds.length > 0) {
+    const extra = await db
+      .select({
+        id: stockpiles.id,
+        name: stockpiles.name,
+        auGrade: stockpiles.auGrade,
+        bulkDensity: stockpiles.bulkDensity,
+        bucketWeightT: stockpiles.bucketWeightT,
+      })
+      .from(stockpiles)
+      .where(inArray(stockpiles.id, extraIds))
+    for (const p of extra) {
+      rows.push({
+        stockpileId: p.id,
+        name: p.name,
+        auGrade: Number(p.auGrade),
+        bulkDensity: p.bulkDensity == null ? null : Number(p.bulkDensity),
+        bucketWeightT: p.bucketWeightT == null ? null : Number(p.bucketWeightT),
+        plannedT: 0,
+        fedT: fed.get(p.id) ?? 0,
+      })
+    }
+  }
+  rows.sort((a, b) => b.plannedT - a.plannedT || a.name.localeCompare(b.name, 'ru'))
+  return {
+    target: target
+      ? {
+          id: target.id,
+          name: target.name,
+          bulkDensity: target.bulkDensity == null ? null : Number(target.bulkDensity),
+          bucketWeightT: target.bucketWeightT == null ? null : Number(target.bucketWeightT),
+        }
+      : null,
+    rows,
+    coneT: Number(cone?.tons ?? 0),
+    coneBuckets: Number(cone?.buckets ?? 0),
+    recent: recent.map((r) => ({ ...r, occurredAt: r.occurredAt.toISOString() })),
+  }
 }

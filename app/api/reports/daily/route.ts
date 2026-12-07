@@ -1,10 +1,12 @@
+import { toFixedSafe } from '@/lib/utils'
 import { buildDailyReport, percent, type FeedTotals } from '@/lib/daily-report'
+import { canViewSurvey, normalizeRole } from '@/lib/roles'
 import { getSession } from '@/lib/session'
 import { formatShiftDate, parseShiftKey } from '@/lib/shift'
 
 export const dynamic = 'force-dynamic'
 
-const num = (value: number, digits = 2) => value.toFixed(digits).replace('.', ',')
+const num = (value: number, digits = 2) => toFixedSafe(value, digits).replace('.', ',')
 const cell = (value: string) => `"${value.replace(/"/g, '""')}"`
 const pct = (t: FeedTotals) => {
   const p = percent(t.factT, t.planT)
@@ -20,7 +22,10 @@ export async function GET(request: Request) {
   const date = parseShiftKey(search.get('date') ?? undefined, '1')?.date
   if (!date) return new Response('Неверная дата', { status: 400 })
 
-  const report = await buildDailyReport(date, { hideArchive: search.get('archive') === '0' })
+  const report = await buildDailyReport(date, {
+    hideArchive: search.get('archive') !== '1',
+    includeHistorical: search.get('hist') === '1',
+  })
   const { s1, s2, day } = report.shifts
   const lines: string[] = [cell(`Суточный отчёт за ${formatShiftDate(date)}, время Хабаровска`), '']
 
@@ -52,11 +57,11 @@ export async function GET(request: Request) {
 
   lines.push('', cell('Движение остатков за сутки — Перевальное'))
   lines.push(
-    ['Штабель', 'Au, г/т', 'На начало, т', 'Поступление, т', 'Дробление приход, т', 'Дробление расход, т', 'Подача, т', 'На конец, т', 'Металл на конец, г']
+    ['Штабель', 'Au, г/т', 'На начало, т', 'Поступление, т', 'Дробление приход, т', 'Дробление расход, т', 'Подача, т', 'Маркш. замер, т', 'На конец, т', 'Металл на конец, г']
       .map(cell)
       .join(';'),
   )
-  const t = { opening: 0, received: 0, crushedIn: 0, crushedOut: 0, fed: 0, closing: 0, metal: 0 }
+  const t = { opening: 0, received: 0, crushedIn: 0, crushedOut: 0, fed: 0, adjusted: 0, closing: 0, metal: 0 }
   for (const r of report.balanceRows) {
     const metal = r.closing * r.auGrade
     t.opening += r.opening
@@ -64,10 +69,11 @@ export async function GET(request: Request) {
     t.crushedIn += r.crushedIn
     t.crushedOut += r.crushedOut
     t.fed += r.fed
+    t.adjusted += r.adjusted
     t.closing += r.closing
     t.metal += metal
     lines.push(
-      [cell(r.name), num(r.auGrade, 3), num(r.opening), num(r.received), num(r.crushedIn), num(r.crushedOut), num(r.fed), num(r.closing), num(metal, 1)].join(';'),
+      [cell(r.name), num(r.auGrade, 3), num(r.opening), num(r.received), num(r.crushedIn), num(r.crushedOut), num(r.fed), num(r.adjusted), num(r.closing), num(metal, 1)].join(';'),
     )
   }
   lines.push(
@@ -79,10 +85,22 @@ export async function GET(request: Request) {
       num(t.crushedIn),
       num(t.crushedOut),
       num(t.fed),
+      num(t.adjusted),
       num(t.closing),
       num(t.metal, 1),
     ].join(';'),
   )
+
+  if (!canViewSurvey(normalizeRole(session.user.role))) {
+    const surveyCol = 7
+    const start = lines.indexOf(cell('Движение остатков за сутки — Перевальное')) + 1
+    for (let i = start; i < lines.length; i++) {
+      lines[i] = lines[i]
+        .split(';')
+        .filter((_, idx) => idx !== surveyCol)
+        .join(';')
+    }
+  }
 
   // BOM + ';' so Excel with Russian locale opens the file correctly.
   return new Response('\uFEFF' + lines.join('\r\n'), {

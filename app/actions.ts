@@ -7,13 +7,19 @@ import { db } from '@/lib/db'
 import {
   crushingLines,
   crushingOps,
+  crushingPlans,
+  crushingPlanTargets,
   loaders,
+  monthlyPlans,
   oreFeeds,
   oreReceipts,
+  shiftPlanAlts,
   shiftPlans,
   stockpileAdjustments,
   stockpiles,
 } from '@/lib/db/schema'
+import { MAX_PILES_LIMIT, ensureMonthlyTables, getMonthlyStatus } from '@/lib/monthly-plan'
+import { SWITCH_REASON_MAX, SWITCH_REASON_MIN, swapToAltPlan } from '@/lib/plan-switch'
 import {
   MAX_BATCH_DAYS,
   formatShift,
@@ -21,12 +27,14 @@ import {
   fromKhvInputValue,
   getShift,
   parseShiftKey,
+  shiftBounds,
   shiftDateOffset,
   shiftsInRange,
   type ShiftNo,
 } from '@/lib/shift'
 import { assertOperator } from '@/lib/session'
-import { getBalances } from '@/lib/queries'
+import { getBalances, toLoader } from '@/lib/queries'
+import { bucketWeightFor, parseBucketMode } from '@/lib/bucket'
 import { formatTons } from '@/lib/utils'
 
 export type ActionState = { ok: boolean; message: string } | null
@@ -71,10 +79,31 @@ function fail(error: z.ZodError): ActionState {
 
 async function getActiveStockpile(id: number) {
   const [pile] = await db
-    .select({ id: stockpiles.id, auGrade: stockpiles.auGrade })
+    .select({
+      id: stockpiles.id,
+      name: stockpiles.name,
+      auGrade: stockpiles.auGrade,
+      bulkDensity: stockpiles.bulkDensity,
+      bucketWeightT: stockpiles.bucketWeightT,
+    })
     .from(stockpiles)
     .where(and(eq(stockpiles.id, id), eq(stockpiles.isActive, true)))
   return pile ?? null
+}
+
+function densityOf(v: string | null) {
+  return v == null ? null : Number(v)
+}
+
+function pileBucketOf(pile: { bulkDensity: string | null; bucketWeightT: string | null }) {
+  return { bulkDensity: densityOf(pile.bulkDensity), bucketWeightT: densityOf(pile.bucketWeightT) }
+}
+
+function noDensityMessage(pileName: string, loaderName: string, mode?: string) {
+  if (mode === 'pile') {
+    return `У штабеля «${pileName}» не задан вес ковша, а погрузчик «${loaderName}» настроен на вес ковша по штабелю. Укажите его в «Настройках».`
+  }
+  return `У штабеля «${pileName}» не задан насыпной вес, а погрузчик «${loaderName}» настроен по объёму ковша. Укажите насыпной вес в «Настройках».`
 }
 
 /* ---------- Поступление ---------- */
@@ -122,7 +151,7 @@ const feedSchema = z.object({
   occurredAt: occurredAtSchema,
   bucketCount: z.coerce
     .number({ message: 'Количество ковшей: введите число' })
-    .int('Количество ковшей должно быть целым')
+    .refine((v) => Math.abs(v * 10 - Math.round(v * 10)) < 1e-6, 'Количество ковшей: не более одного знака после запятой')
     .positive('Количество ковшей должно быть больше нуля')
     .max(10000, 'Количество ковшей: не более 10000 за запись'),
   note: optionalText,
@@ -142,7 +171,8 @@ export async function addFeed(_prev: ActionState, formData: FormData): Promise<A
     .where(and(eq(loaders.id, data.loaderId), eq(loaders.isActive, true)))
   if (!loader) return { ok: false, message: 'Погрузчик не найден' }
 
-  const bucketWeight = Number(loader.bucketWeightT)
+  const bucketWeight = bucketWeightFor(toLoader(loader), pileBucketOf(pile))
+  if (bucketWeight == null) return { ok: false, message: noDensityMessage(pile.name, loader.name, loader.bucketMode) }
   const shift = getShift(data.occurredAt)
   await db.insert(oreFeeds).values({
     stockpileId: data.stockpileId,
@@ -150,7 +180,7 @@ export async function addFeed(_prev: ActionState, formData: FormData): Promise<A
     loader: loader.name,
     occurredAt: data.occurredAt,
     bucketCount: data.bucketCount,
-    bucketWeightT: loader.bucketWeightT,
+    bucketWeightT: bucketWeight.toFixed(3),
     auGrade: pile.auGrade,
     shiftDate: shift.date,
     shiftNo: shift.shift,
@@ -166,24 +196,69 @@ export async function addFeed(_prev: ActionState, formData: FormData): Promise<A
 export async function deleteFeed(formData: FormData) {
   await assertOperator()
   const id = z.coerce.number().int().positive().parse(formData.get('id'))
-  await db.delete(oreFeeds).where(eq(oreFeeds.id, id))
+  await db.delete(oreFeeds).where(and(eq(oreFeeds.id, id), eq(oreFeeds.feedKind, 'process')))
   revalidateAll()
 }
 
 /* ---------- Погрузчики ---------- */
 
-const loaderSchema = z.object({
-  name: z.string().trim().min(1, 'Укажите название погрузчика').max(100),
-  bucketWeightT: positiveNumber('Вес ковша').refine((v) => v <= 100, 'Вес ковша: не более 100 т'),
-})
+const decimalInput = (v: unknown) => (typeof v === 'string' ? v.trim().replace(',', '.') : v)
+
+const loaderSchema = z.discriminatedUnion('bucketMode', [
+  z.object({
+    bucketMode: z.literal('weight'),
+    name: z.string().trim().min(1, 'Укажите название погрузчика').max(100),
+    bucketWeightT: z.preprocess(
+      decimalInput,
+      positiveNumber('Вес ковша').refine((v) => v <= 100, 'Вес ковша: не более 100 т'),
+    ),
+  }),
+  z.object({
+    bucketMode: z.literal('volume'),
+    name: z.string().trim().min(1, 'Укажите название погрузчика').max(100),
+    bucketVolumeM3: z.preprocess(
+      decimalInput,
+      positiveNumber('Объём ковша').refine((v) => v <= 100, 'Объём ковша: не более 100 м³'),
+    ),
+  }),
+  z.object({
+    bucketMode: z.literal('pile'),
+    name: z.string().trim().min(1, 'Укажите название погрузчика').max(100),
+  }),
+])
+
+function loaderValues(data: z.infer<typeof loaderSchema>, previousWeight?: string) {
+  if (data.bucketMode === 'weight') {
+    return { name: data.name, bucketMode: 'weight', bucketWeightT: data.bucketWeightT.toFixed(3) }
+  }
+  // Вес ковша погрузчика сохраняется на случай обратного переключения на настройку по весу.
+  if (data.bucketMode === 'pile') {
+    return { name: data.name, bucketMode: 'pile', bucketWeightT: previousWeight ?? '0' }
+  }
+  return {
+    name: data.name,
+    bucketMode: 'volume',
+    bucketVolumeM3: data.bucketVolumeM3.toFixed(3),
+    bucketWeightT: previousWeight ?? '0',
+  }
+}
+
+function parseLoaderForm(formData: FormData) {
+  return loaderSchema.safeParse({
+    bucketMode: parseBucketMode(formData.get('bucketMode')),
+    name: formData.get('name') ?? '',
+    bucketWeightT: formData.get('bucketWeightT') ?? undefined,
+    bucketVolumeM3: formData.get('bucketVolumeM3') ?? undefined,
+  })
+}
 
 export async function addLoader(_prev: ActionState, formData: FormData): Promise<ActionState> {
   await assertOperator()
-  const parsed = loaderSchema.safeParse(Object.fromEntries(formData))
+  const parsed = parseLoaderForm(formData)
   if (!parsed.success) return fail(parsed.error)
   const inserted = await db
     .insert(loaders)
-    .values({ name: parsed.data.name, bucketWeightT: parsed.data.bucketWeightT.toFixed(3) })
+    .values(loaderValues(parsed.data))
     .onConflictDoNothing({ target: loaders.name })
     .returning({ id: loaders.id })
   if (inserted.length === 0) return { ok: false, message: 'Погрузчик с таким названием уже существует' }
@@ -195,18 +270,20 @@ export async function updateLoader(_prev: ActionState, formData: FormData): Prom
   await assertOperator()
   const id = z.coerce.number().int().positive().safeParse(formData.get('id'))
   if (!id.success) return { ok: false, message: 'Погрузчик не найден' }
-  const parsed = loaderSchema.safeParse(Object.fromEntries(formData))
+  const parsed = parseLoaderForm(formData)
   if (!parsed.success) return fail(parsed.error)
+  const [current] = await db.select({ w: loaders.bucketWeightT }).from(loaders).where(eq(loaders.id, id.data))
+  if (!current) return { ok: false, message: 'Погрузчик не найден' }
   try {
     await db
       .update(loaders)
-      .set({ name: parsed.data.name, bucketWeightT: parsed.data.bucketWeightT.toFixed(3) })
+      .set(loaderValues(parsed.data, current.w))
       .where(eq(loaders.id, id.data))
   } catch {
     return { ok: false, message: 'Погрузчик с таким названием уже существует' }
   }
   revalidateAll()
-  return { ok: true, message: 'Погрузчик обновлён. Новый вес ковша применяется к следующим подачам.' }
+  return { ok: true, message: 'Погрузчик обновлён. Новая настройка ковша применяется к следующим записям.' }
 }
 
 export async function toggleLoaderActive(formData: FormData) {
@@ -225,7 +302,29 @@ const stockpileSchema = z.object({
     .number({ message: 'Исходный остаток: введите число' })
     .refine((v) => Number.isFinite(v) && v >= 0, 'Исходный остаток не может быть отрицательным'),
   auGrade: gradeSchema,
+  bulkDensity: z.preprocess(
+    (v) => {
+      const s = decimalInput(v)
+      return s === '' || s == null ? null : s
+    },
+    z.coerce
+      .number({ message: 'Насыпной вес: введите число' })
+      .refine((v) => Number.isFinite(v) && v > 0 && v <= 10, 'Насыпной вес: от 0 до 10 т/м³')
+      .nullable(),
+  ),
+  bucketWeightT: z.preprocess(
+    (v) => {
+      const s = decimalInput(v)
+      return s === '' || s == null ? null : s
+    },
+    z.coerce
+      .number({ message: 'Вес ковша: введите число' })
+      .refine((v) => Number.isFinite(v) && v > 0 && v <= 100, 'Вес ковша: от 0 до 100 т')
+      .nullable(),
+  ),
 })
+
+const optionalFixed = (v: number | null) => (v == null ? null : v.toFixed(3))
 
 export async function addStockpile(_prev: ActionState, formData: FormData): Promise<ActionState> {
   await assertOperator()
@@ -237,6 +336,8 @@ export async function addStockpile(_prev: ActionState, formData: FormData): Prom
       name: parsed.data.name,
       initialTonnage: parsed.data.initialTonnage.toFixed(3),
       auGrade: parsed.data.auGrade.toFixed(3),
+      bulkDensity: optionalFixed(parsed.data.bulkDensity),
+      bucketWeightT: optionalFixed(parsed.data.bucketWeightT),
     })
     .onConflictDoNothing({ target: stockpiles.name })
     .returning({ id: stockpiles.id })
@@ -259,6 +360,8 @@ export async function updateStockpile(_prev: ActionState, formData: FormData): P
         name: parsed.data.name,
         initialTonnage: parsed.data.initialTonnage.toFixed(3),
         auGrade: parsed.data.auGrade.toFixed(3),
+        bulkDensity: optionalFixed(parsed.data.bulkDensity),
+        bucketWeightT: optionalFixed(parsed.data.bucketWeightT),
       })
       .where(eq(stockpiles.id, id.data))
   } catch {
@@ -274,6 +377,38 @@ export async function toggleStockpileActive(formData: FormData) {
   const active = formData.get('active') === 'true'
   await db.update(stockpiles).set({ isActive: active }).where(eq(stockpiles.id, id))
   revalidateAll()
+}
+
+/** Перенос в «Исторические данные» допускается только при нулевом остатке, чтобы не искажать итоги. */
+export async function moveStockpileToHistory(id: number): Promise<ActionState> {
+  await assertOperator()
+  const pileId = z.coerce.number().int().positive().safeParse(id)
+  if (!pileId.success) return { ok: false, message: 'Штабель не найден' }
+  const pile = (await getBalances()).find((b) => b.id === pileId.data)
+  if (!pile) return { ok: false, message: 'Штабель не найден' }
+  if (Math.abs(pile.balance) > 0.0005) {
+    return {
+      ok: false,
+      message: `Остаток ${formatTons(pile.balance)} т — в историю можно перенести только штабель с нулевым остатком. Уточните остаток маркшейдерским замером.`,
+    }
+  }
+  await db.update(stockpiles).set({ isHistorical: true, isActive: false }).where(eq(stockpiles.id, pileId.data))
+  revalidateAll()
+  return { ok: true, message: `«${pile.name}» перенесён в исторические данные` }
+}
+
+export async function restoreStockpileFromHistory(id: number): Promise<ActionState> {
+  await assertOperator()
+  const pileId = z.coerce.number().int().positive().safeParse(id)
+  if (!pileId.success) return { ok: false, message: 'Штабель не найден' }
+  const [pile] = await db
+    .update(stockpiles)
+    .set({ isHistorical: false, isActive: true })
+    .where(eq(stockpiles.id, pileId.data))
+    .returning({ name: stockpiles.name })
+  if (!pile) return { ok: false, message: 'Штабель не найден' }
+  revalidateAll()
+  return { ok: true, message: `«${pile.name}» возвращён в оборот` }
 }
 
 /* ---------- Планирование ---------- */
@@ -329,6 +464,223 @@ export async function saveShiftPlan(_prev: ActionState, formData: FormData): Pro
   revalidateAll()
   const total = filtered.reduce((s, e) => s + e.plannedT, 0)
   return { ok: true, message: `План на ${formatShift(key)} сохранён: ${formatTons(total)} т` }
+}
+
+export async function saveAltShiftPlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await assertOperator()
+  const key = parseShiftKey(String(formData.get('shiftDate') ?? ''), String(formData.get('shiftNo') ?? ''))
+  if (!key) return { ok: false, message: 'Некорректная смена' }
+
+  const parsedEntries = await parsePlanEntries(formData)
+  if ('error' in parsedEntries) return parsedEntries.error
+  const filtered = parsedEntries.entries.filter((e) => e.plannedT > 0)
+
+  await db.transaction(async (tx) => {
+    await tx
+      .delete(shiftPlanAlts)
+      .where(and(eq(shiftPlanAlts.shiftDate, key.date), eq(shiftPlanAlts.shiftNo, key.shift)))
+    if (filtered.length) {
+      await tx.insert(shiftPlanAlts).values(
+        filtered.map((e) => ({
+          shiftDate: key.date,
+          shiftNo: key.shift,
+          stockpileId: e.stockpileId,
+          plannedT: e.plannedT.toFixed(3),
+        })),
+      )
+    }
+  })
+  revalidateAll()
+  const total = filtered.reduce((s, e) => s + e.plannedT, 0)
+  return { ok: true, message: `Альтернативная шихта на ${formatShift(key)} сохранена: ${formatTons(total)} т` }
+}
+
+/** Меняет местами основную и альтернативную шихту: пульт погрузчика начинает работать по альтернативной. */
+export async function switchToAltPlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const user = await assertOperator()
+  const key = parseShiftKey(String(formData.get('shiftDate') ?? ''), String(formData.get('shiftNo') ?? ''))
+  if (!key) return { ok: false, message: 'Некорректная смена' }
+  const reason = String(formData.get('reason') ?? '').trim()
+  if (reason.length < SWITCH_REASON_MIN) {
+    return { ok: false, message: 'Укажите, почему основная шихта не может быть исполнена' }
+  }
+  if (reason.length > SWITCH_REASON_MAX) return { ok: false, message: `Причина: не более ${SWITCH_REASON_MAX} символов` }
+
+  const result = await swapToAltPlan(key, { userName: user.name ?? user.email ?? null, reason })
+  if (!result) return { ok: false, message: 'Альтернативная шихта не задана' }
+  revalidateAll()
+  return { ok: true, message: `На ${formatShift(key)} действует альтернативная шихта. Прежняя основная сохранена как запасная.` }
+}
+
+const monthlyPlanSchema = z.object({
+  month: z.string().regex(/^\d{4}-\d{2}$/, 'Укажите месяц'),
+  tonnageT: z.coerce
+    .number({ message: 'План: введите тоннаж' })
+    .refine((v) => Number.isFinite(v) && v > 0 && v <= 10_000_000, 'Тоннаж: от 0 до 10 000 000 т'),
+  auGrade: z.coerce
+    .number({ message: 'Содержание: введите число' })
+    .refine((v) => Number.isFinite(v) && v > 0 && v <= 1000, 'Содержание: от 0 до 1000 г/т'),
+})
+
+export async function saveMonthlyPlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await assertOperator()
+  const parsed = monthlyPlanSchema.safeParse({
+    month: String(formData.get('month') ?? ''),
+    tonnageT: String(formData.get('tonnageT') ?? '').replace(',', '.').replace(/\s/g, ''),
+    auGrade: String(formData.get('auGrade') ?? '').replace(',', '.'),
+  })
+  if (!parsed.success) return fail(parsed.error)
+  const month = `${parsed.data.month}-01`
+  await db
+    .insert(monthlyPlans)
+    .values({ month, tonnageT: parsed.data.tonnageT.toFixed(3), auGrade: parsed.data.auGrade.toFixed(3) })
+    .onConflictDoUpdate({
+      target: monthlyPlans.month,
+      set: { tonnageT: parsed.data.tonnageT.toFixed(3), auGrade: parsed.data.auGrade.toFixed(3), updatedAt: new Date() },
+    })
+  revalidateAll()
+  return { ok: true, message: `Месячный план сохранён: ${formatTons(parsed.data.tonnageT)} т` }
+}
+
+/** Пересчитывает автошихту на сервере по актуальным остаткам и записывает её в основную или альтернативную. */
+export async function applyAutoBlend(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await assertOperator()
+  const key = parseShiftKey(String(formData.get('shiftDate') ?? ''), String(formData.get('shiftNo') ?? ''))
+  if (!key) return { ok: false, message: 'Некорректная смена' }
+  const target = formData.get('target') === 'alt' ? 'alt' : 'main'
+
+  const status = await getMonthlyStatus(key, await getBalances())
+  if (!status.plan) return { ok: false, message: 'Сначала задайте месячный план' }
+  if (!status.options.enabled) return { ok: false, message: 'Автошихта выключена в параметрах месяца' }
+  const allocations = status.suggestion?.allocations ?? []
+  if (!allocations.length) return { ok: false, message: 'Нет остатков для автошихты' }
+
+  const rows = allocations.map((a) => ({
+    shiftDate: key.date,
+    shiftNo: key.shift,
+    stockpileId: a.id,
+    plannedT: a.tons.toFixed(3),
+  }))
+  await db.transaction(async (tx) => {
+    if (target === 'alt') {
+      await tx.delete(shiftPlanAlts).where(and(eq(shiftPlanAlts.shiftDate, key.date), eq(shiftPlanAlts.shiftNo, key.shift)))
+      await tx.insert(shiftPlanAlts).values(rows)
+    } else {
+      await tx.delete(shiftPlans).where(and(eq(shiftPlans.shiftDate, key.date), eq(shiftPlans.shiftNo, key.shift)))
+      await tx.insert(shiftPlans).values(rows)
+    }
+  })
+  revalidateAll()
+  const total = allocations.reduce((s, a) => s + a.tons, 0)
+  return {
+    ok: true,
+    message: `Автошихта записана в ${target === 'alt' ? 'альтернативную' : 'основную'}: ${formatTons(total)} т`,
+  }
+}
+
+const monthKeySchema = z.string().regex(/^\d{4}-\d{2}$/, 'Укажите месяц')
+
+const optionalNumber = z
+  .string()
+  .transform((v) => v.replace(',', '.').replace(/\s/g, ''))
+  .transform((v) => (v ? Number(v) : null))
+  .refine((v) => v === null || Number.isFinite(v), 'Введите число')
+
+const sharePct = optionalNumber.refine(
+  (v) => v === null || (v > 0 && v <= 100),
+  'Доля штабеля в шихте: от 1 до 100 % или пусто',
+)
+
+export async function saveMonthlyOptions(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await assertOperator()
+  const parsed = z
+    .object({
+      month: monthKeySchema,
+      enabled: z.boolean(),
+      mode: z.enum(['precise', 'drain'], { message: 'Выберите режим подбора' }),
+      maxPiles: z
+        .string()
+        .trim()
+        .transform((v) => (v ? Number(v) : null))
+        .refine(
+          (v) => v === null || (Number.isInteger(v) && v >= 1 && v <= MAX_PILES_LIMIT),
+          `Штабелей в смене: от 1 до ${MAX_PILES_LIMIT} или пусто`,
+        ),
+      maxShiftT: optionalNumber
+        .refine((v) => v === null || (v > 0 && v <= 1_000_000), 'Переработка за смену: от 0 до 1 000 000 т или пусто'),
+      maxSharePct: sharePct,
+    })
+    .safeParse({
+      month: String(formData.get('month') ?? ''),
+      enabled: formData.get('enabled') === 'on',
+      mode: String(formData.get('mode') ?? ''),
+      maxPiles: String(formData.get('maxPiles') ?? ''),
+      maxShiftT: String(formData.get('maxShiftT') ?? ''),
+      maxSharePct: String(formData.get('maxSharePct') ?? ''),
+    })
+  if (!parsed.success) return fail(parsed.error)
+  const { month, enabled, mode, maxPiles, maxShiftT, maxSharePct } = parsed.data
+  await ensureMonthlyTables()
+  await db.execute(sql`
+    insert into monthly_plan_options (month, enabled, mode, max_piles, max_shift_t, max_share_pct, updated_at)
+    values (${`${month}-01`}, ${enabled}, ${mode}, ${maxPiles}, ${maxShiftT?.toFixed(3) ?? null}, ${maxSharePct?.toFixed(2) ?? null}, now())
+    on conflict (month) do update
+      set enabled = excluded.enabled, mode = excluded.mode, max_piles = excluded.max_piles,
+          max_shift_t = excluded.max_shift_t, max_share_pct = excluded.max_share_pct, updated_at = now()`)
+  revalidateAll()
+  return { ok: true, message: enabled ? 'Параметры автошихты сохранены' : 'Автошихта выключена' }
+}
+
+const limitTons = z
+  .string()
+  .transform((v) => v.replace(',', '.').replace(/\s/g, ''))
+  .transform((v) => (v ? Number(v) : null))
+  .refine((v) => v === null || (Number.isFinite(v) && v >= 0 && v <= 10_000_000), 'Лимит: от 0 до 10 000 000 т')
+
+export async function saveMonthlyLimits(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await assertOperator()
+  const month = monthKeySchema.safeParse(String(formData.get('month') ?? ''))
+  if (!month.success) return fail(month.error)
+
+  const ids = [...new Set(formData.getAll('pileId').map((v) => Number(v)))].filter((v) => Number.isInteger(v) && v > 0)
+  if (ids.length > 1000) return { ok: false, message: 'Слишком много штабелей' }
+  const known = ids.length
+    ? new Set((await db.select({ id: stockpiles.id }).from(stockpiles).where(inArray(stockpiles.id, ids))).map((r) => r.id))
+    : new Set<number>()
+
+  const rows: {
+    id: number
+    excluded: boolean
+    maxShiftT: number | null
+    maxMonthT: number | null
+    maxSharePct: number | null
+  }[] = []
+  for (const id of ids) {
+    if (!known.has(id)) continue
+    const maxShift = limitTons.safeParse(String(formData.get(`maxShift-${id}`) ?? ''))
+    if (!maxShift.success) return fail(maxShift.error)
+    const maxMonth = limitTons.safeParse(String(formData.get(`maxMonth-${id}`) ?? ''))
+    if (!maxMonth.success) return fail(maxMonth.error)
+    const maxShare = sharePct.safeParse(String(formData.get(`maxShare-${id}`) ?? ''))
+    if (!maxShare.success) return fail(maxShare.error)
+    const excluded = formData.get(`use-${id}`) !== 'on'
+    if (excluded || maxShift.data !== null || maxMonth.data !== null || maxShare.data !== null) {
+      rows.push({ id, excluded, maxShiftT: maxShift.data, maxMonthT: maxMonth.data, maxSharePct: maxShare.data })
+    }
+  }
+
+  const monthDate = `${month.data}-01`
+  await ensureMonthlyTables()
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`delete from monthly_pile_limits where month = ${monthDate}`)
+    for (const r of rows) {
+      await tx.execute(sql`
+        insert into monthly_pile_limits (month, stockpile_id, excluded, max_shift_t, max_month_t, max_share_pct)
+        values (${monthDate}, ${r.id}, ${r.excluded}, ${r.maxShiftT?.toFixed(3) ?? null}, ${r.maxMonthT?.toFixed(3) ?? null}, ${r.maxSharePct?.toFixed(2) ?? null})`)
+    }
+  })
+  revalidateAll()
+  return { ok: true, message: 'Ограничения по штабелям сохранены' }
 }
 
 export async function saveBatchShiftPlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -421,11 +773,14 @@ const crushingSchema = z.object({
   note: optionalText,
 })
 
-const crushingBuckets = z.coerce
+const crushingBuckets = z.preprocess(
+  (v) => (typeof v === 'string' ? v.replace(',', '.') : v),
+  z.coerce
   .number({ message: 'Количество ковшей: введите число' })
-  .int('Количество ковшей должно быть целым')
+  .refine((v) => Math.abs(v * 10 - Math.round(v * 10)) < 1e-6, 'Количество ковшей: не более одного знака после запятой')
   .positive('Количество ковшей должно быть больше нуля')
-  .max(10000, 'Количество ковшей: не более 10000 на штабель')
+  .max(10000, 'Количество ковшей: не более 10000 на штабель'),
+)
 
 export async function addCrushing(_prev: ActionState, formData: FormData): Promise<ActionState> {
   await assertOperator()
@@ -461,17 +816,32 @@ export async function addCrushing(_prev: ActionState, formData: FormData): Promi
 
   const ids = [data.targetStockpileId, ...lines.map((l) => l.sourceId)]
   const piles = await db
-    .select({ id: stockpiles.id, auGrade: stockpiles.auGrade })
+    .select({
+      id: stockpiles.id,
+      name: stockpiles.name,
+      auGrade: stockpiles.auGrade,
+      bulkDensity: stockpiles.bulkDensity,
+      bucketWeightT: stockpiles.bucketWeightT,
+    })
     .from(stockpiles)
     .where(and(inArray(stockpiles.id, ids), eq(stockpiles.isActive, true)))
-  const gradeById = new Map(piles.map((p) => [p.id, p.auGrade]))
-  if (ids.some((id) => !gradeById.has(id))) return { ok: false, message: 'Штабель не найден или в архиве' }
+  const pileById = new Map(piles.map((p) => [p.id, p]))
+  if (ids.some((id) => !pileById.has(id))) return { ok: false, message: 'Штабель не найден или в архиве' }
 
-  const [loader] = await db
+  const [loaderRow] = await db
     .select()
     .from(loaders)
     .where(and(eq(loaders.id, data.loaderId), eq(loaders.isActive, true)))
-  if (!loader) return { ok: false, message: 'Погрузчик не найден' }
+  if (!loaderRow) return { ok: false, message: 'Погрузчик не найден' }
+  const loader = toLoader(loaderRow)
+
+  const weighted: { sourceId: number; buckets: number; weight: number }[] = []
+  for (const l of lines) {
+    const pile = pileById.get(l.sourceId)!
+    const weight = bucketWeightFor(loader, pileBucketOf(pile))
+    if (weight == null) return { ok: false, message: noDensityMessage(pile.name, loader.name, loader.bucketMode) }
+    weighted.push({ ...l, weight })
+  }
 
   const shift = getShift(data.occurredAt)
   await db.transaction(async (tx) => {
@@ -484,29 +854,30 @@ export async function addCrushing(_prev: ActionState, formData: FormData): Promi
         targetStockpileId: data.targetStockpileId,
         loaderId: loader.id,
         loader: loader.name,
-        bucketWeightT: loader.bucketWeightT,
+        bucketWeightT: weighted[0].weight.toFixed(3),
         note: data.note,
       })
       .returning({ id: crushingOps.id })
     await tx.insert(crushingLines).values(
-      lines.map((l) => ({
+      weighted.map((l) => ({
         opId: op.id,
         sourceStockpileId: l.sourceId,
         bucketCount: l.buckets,
-        auGrade: gradeById.get(l.sourceId) ?? '0',
+        bucketWeightT: l.weight.toFixed(3),
+        auGrade: pileById.get(l.sourceId)?.auGrade ?? '0',
       })),
     )
   })
   revalidateAll()
-  const buckets = lines.reduce((s, l) => s + l.buckets, 0)
-  const tonnage = buckets * Number(loader.bucketWeightT)
+  const buckets = weighted.reduce((s, l) => s + l.buckets, 0)
+  const tonnage = weighted.reduce((s, l) => s + l.buckets * l.weight, 0)
   return { ok: true, message: `Дробление ${buckets} ковш. = ${formatTons(tonnage)} т записано в смену ${shift.shift}` }
 }
 
 export async function deleteCrushing(formData: FormData) {
   await assertOperator()
   const id = z.coerce.number().int().positive().parse(formData.get('id'))
-  await db.delete(crushingOps).where(eq(crushingOps.id, id))
+  await db.delete(crushingOps).where(and(eq(crushingOps.id, id), eq(crushingOps.sourceKind, 'manual')))
   revalidateAll()
 }
 
@@ -530,19 +901,27 @@ export async function adjustStockpileBalance(_prev: ActionState, formData: FormD
   const parsed = surveySchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return fail(parsed.error)
   const data = parsed.data
-  const pile = (await getBalances()).find((b) => b.id === data.stockpileId)
+  const key = parseShiftKey(String(formData.get('date') ?? ''), String(formData.get('shift') ?? ''))
+  if (!key) return { ok: false, message: 'Укажите дату и смену замера' }
+  // Замер относится к концу выбранной смены: разница считается от остатка на этот момент.
+  const occurredAt = new Date(shiftBounds(key).end.getTime() - 500)
+  if (occurredAt.getTime() > Date.now() + 12 * 60 * 60 * 1000) {
+    return { ok: false, message: 'Смена замера ещё не наступила' }
+  }
+  const pile = (await getBalances(occurredAt, { includeHistorical: true })).find((b) => b.id === data.stockpileId)
   if (!pile) return { ok: false, message: 'Штабель не найден' }
   const delta = Math.round((data.actualT - pile.balance) * 1000) / 1000
-  if (delta === 0) return { ok: true, message: 'Остаток совпадает с замером' }
+  if (delta === 0) return { ok: true, message: 'Остаток на конец смены совпадает с замером' }
   await db.insert(stockpileAdjustments).values({
     stockpileId: data.stockpileId,
+    occurredAt,
     deltaT: delta.toFixed(3),
     note: data.note ?? 'Маркшейдерский замер',
   })
   revalidateAll()
   return {
     ok: true,
-    message: `«${pile.name}»: остаток ${formatTons(data.actualT)} т (${delta > 0 ? '+' : '−'}${formatTons(Math.abs(delta))} т)`,
+    message: `«${pile.name}» на ${formatShift(key)}: ${formatTons(data.actualT)} т (${delta > 0 ? '+' : '−'}${formatTons(Math.abs(delta))} т)`,
   }
 }
 
@@ -551,4 +930,71 @@ export async function deleteStockpileAdjustment(formData: FormData) {
   const id = z.coerce.number().int().positive().parse(formData.get('id'))
   await db.delete(stockpileAdjustments).where(eq(stockpileAdjustments.id, id))
   revalidateAll()
+}
+
+/* ---------- План дробления ---------- */
+
+export async function saveCrushingPlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await assertOperator()
+  const key = parseShiftKey(String(formData.get('shiftDate') ?? ''), String(formData.get('shiftNo') ?? ''))
+  if (!key) return { ok: false, message: 'Некорректная смена' }
+
+  const targetRaw = String(formData.get('targetStockpileId') ?? '')
+  const targetId = targetRaw ? Number(targetRaw) : null
+  if (targetId != null && (!Number.isInteger(targetId) || targetId <= 0)) {
+    return { ok: false, message: 'Выберите штабель для дроблёной руды' }
+  }
+
+  const ids = formData.getAll('crushStockpileId').map((v) => Number(v))
+  const values = formData.getAll('crushPlannedT')
+  if (ids.length !== values.length) return { ok: false, message: 'Некорректные данные плана' }
+  const entries: { stockpileId: number; plannedT: number }[] = []
+  for (let i = 0; i < ids.length; i++) {
+    const raw = String(values[i] ?? '').trim().replace(',', '.')
+    if (raw === '') continue
+    const plannedT = Number(raw)
+    if (!Number.isInteger(ids[i]) || ids[i] <= 0) return { ok: false, message: 'Некорректный штабель' }
+    if (!Number.isFinite(plannedT) || plannedT < 0 || plannedT > 1_000_000) {
+      return { ok: false, message: 'Тоннаж дробления: от 0 до 1 000 000 т' }
+    }
+    if (plannedT > 0) entries.push({ stockpileId: ids[i], plannedT })
+  }
+  if (targetId != null && entries.some((e) => e.stockpileId === targetId)) {
+    return { ok: false, message: 'Штабель для дроблёной руды не может быть исходным' }
+  }
+  if (entries.length > 0 && targetId == null) {
+    return { ok: false, message: 'Укажите штабель, на который снимается руда с конуса' }
+  }
+
+  const checkIds = [...new Set([...entries.map((e) => e.stockpileId), ...(targetId ? [targetId] : [])])]
+  if (checkIds.length > 0) {
+    const found = await db
+      .select({ id: stockpiles.id })
+      .from(stockpiles)
+      .where(and(inArray(stockpiles.id, checkIds), eq(stockpiles.isHistorical, false)))
+    if (found.length !== checkIds.length) return { ok: false, message: 'Штабель не найден' }
+  }
+
+  await db.transaction(async (tx) => {
+    const shiftWhere = (t: typeof crushingPlans | typeof crushingPlanTargets) =>
+      and(eq(t.shiftDate, key.date), eq(t.shiftNo, key.shift))
+    await tx.delete(crushingPlans).where(shiftWhere(crushingPlans))
+    await tx.delete(crushingPlanTargets).where(shiftWhere(crushingPlanTargets))
+    if (entries.length > 0) {
+      await tx.insert(crushingPlans).values(
+        entries.map((e) => ({
+          shiftDate: key.date,
+          shiftNo: key.shift,
+          stockpileId: e.stockpileId,
+          plannedT: e.plannedT.toFixed(3),
+        })),
+      )
+    }
+    if (targetId != null) {
+      await tx.insert(crushingPlanTargets).values({ shiftDate: key.date, shiftNo: key.shift, targetStockpileId: targetId })
+    }
+  })
+  revalidateAll()
+  const total = entries.reduce((s, e) => s + e.plannedT, 0)
+  return { ok: true, message: `План дробления на ${formatShift(key)} сохранён: ${formatTons(total)} т` }
 }

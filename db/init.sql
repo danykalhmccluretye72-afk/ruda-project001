@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS stockpiles (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE stockpiles ADD COLUMN IF NOT EXISTS is_historical boolean NOT NULL DEFAULT false;
+
 CREATE TABLE IF NOT EXISTS loaders (
   id serial PRIMARY KEY,
   name text NOT NULL UNIQUE,
@@ -38,7 +40,7 @@ CREATE TABLE IF NOT EXISTS ore_feeds (
   id serial PRIMARY KEY,
   stockpile_id integer NOT NULL,
   occurred_at timestamptz NOT NULL DEFAULT now(),
-  bucket_count integer NOT NULL,
+  bucket_count numeric(10,1) NOT NULL,
   bucket_weight_t numeric(10,3) NOT NULL,
   loader text,
   loader_id integer,
@@ -77,7 +79,7 @@ CREATE TABLE IF NOT EXISTS crushing_lines (
   id serial PRIMARY KEY,
   op_id integer NOT NULL REFERENCES crushing_ops(id) ON DELETE CASCADE,
   source_stockpile_id integer NOT NULL,
-  bucket_count integer NOT NULL,
+  bucket_count numeric(10,1) NOT NULL,
   au_grade numeric(10,3) NOT NULL DEFAULT 0
 );
 
@@ -96,6 +98,7 @@ CREATE TABLE IF NOT EXISTS kirankan_stockpiles (
   au_grade numeric(10,3) NOT NULL DEFAULT 0,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE kirankan_stockpiles ADD COLUMN IF NOT EXISTS is_historical boolean NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS kirankan_receipts (
   id serial PRIMARY KEY,
@@ -170,3 +173,55 @@ CREATE INDEX IF NOT EXISTS stockpile_adjustments_pile_idx ON stockpile_adjustmen
 
 INSERT INTO loaders (name, bucket_weight_t)
 SELECT 'Погрузчик №1', 5 WHERE NOT EXISTS (SELECT 1 FROM loaders);
+
+ALTER TABLE ore_feeds ALTER COLUMN bucket_count TYPE numeric(10,1);
+ALTER TABLE crushing_lines ALTER COLUMN bucket_count TYPE numeric(10,1);
+
+ALTER TABLE loaders ADD COLUMN IF NOT EXISTS bucket_mode text NOT NULL DEFAULT 'weight';
+ALTER TABLE loaders ADD COLUMN IF NOT EXISTS bucket_volume_m3 numeric(10,3);
+ALTER TABLE stockpiles ADD COLUMN IF NOT EXISTS bulk_density numeric(10,3);
+ALTER TABLE crushing_lines ADD COLUMN IF NOT EXISTS bucket_weight_t numeric(10,3);
+UPDATE crushing_lines l SET bucket_weight_t = o.bucket_weight_t
+  FROM crushing_ops o
+  WHERE o.id = l.op_id AND l.bucket_weight_t IS NULL;
+
+ALTER TABLE stockpiles ADD COLUMN IF NOT EXISTS bucket_weight_t numeric(10,3);
+ALTER TABLE ore_feeds ADD COLUMN IF NOT EXISTS feed_kind text NOT NULL DEFAULT 'process';
+ALTER TABLE ore_feeds ADD COLUMN IF NOT EXISTS crushing_op_id integer REFERENCES crushing_ops(id) ON DELETE CASCADE;
+ALTER TABLE crushing_ops ADD COLUMN IF NOT EXISTS source_kind text NOT NULL DEFAULT 'manual';
+CREATE INDEX IF NOT EXISTS ore_feeds_shift_kind_idx ON ore_feeds (shift_date, shift_no, feed_kind);
+
+CREATE TABLE IF NOT EXISTS crushing_plans (
+  id serial PRIMARY KEY,
+  shift_date date NOT NULL,
+  shift_no smallint NOT NULL,
+  stockpile_id integer NOT NULL REFERENCES stockpiles(id) ON DELETE CASCADE,
+  planned_t numeric(12,3) NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (shift_date, shift_no, stockpile_id)
+);
+
+CREATE TABLE IF NOT EXISTS crushing_plan_targets (
+  shift_date date NOT NULL,
+  shift_no smallint NOT NULL,
+  target_stockpile_id integer NOT NULL REFERENCES stockpiles(id) ON DELETE CASCADE,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (shift_date, shift_no)
+);
+
+CREATE TABLE IF NOT EXISTS shift_plan_alts (
+  id serial PRIMARY KEY,
+  shift_date date NOT NULL,
+  shift_no smallint NOT NULL,
+  stockpile_id integer NOT NULL REFERENCES stockpiles(id) ON DELETE CASCADE,
+  planned_t numeric(12,3) NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (shift_date, shift_no, stockpile_id)
+);
+
+CREATE TABLE IF NOT EXISTS monthly_plans (
+  month date PRIMARY KEY,
+  tonnage_t numeric(14,3) NOT NULL,
+  au_grade numeric(10,3) NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);

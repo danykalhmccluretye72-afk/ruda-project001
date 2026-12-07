@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { dailyReportQuery } from '@/lib/daily-query'
 import { shiftDateOffset } from '@/lib/shift'
 
 export function DayPicker({
@@ -55,18 +56,42 @@ export function DayPicker({
   )
 }
 
-export function ArchiveToggle({ path, date, hideArchive }: { path: string; date: string; hideArchive: boolean }) {
+export function ArchiveToggle({
+  path,
+  date,
+  hideArchive,
+  showHistorical = false,
+}: {
+  path: string
+  date: string
+  hideArchive: boolean
+  showHistorical?: boolean
+}) {
   const router = useRouter()
+  const go = (next: { hideArchive: boolean; showHistorical: boolean }) =>
+    router.push(`${path}?date=${date}${dailyReportQuery(next)}`)
+  const box = 'flex h-9 cursor-pointer items-center gap-2 rounded-md border border-input px-3 text-sm'
   return (
-    <label className="flex h-9 cursor-pointer items-center gap-2 rounded-md border border-input px-3 text-sm">
-      <input
-        type="checkbox"
-        className="size-4 accent-primary"
-        checked={hideArchive}
-        onChange={(e) => router.push(`${path}?date=${date}${e.target.checked ? '&archive=0' : ''}`)}
-      />
-      Без архивных штабелей
-    </label>
+    <>
+      <label className={box}>
+        <input
+          type="checkbox"
+          className="size-4 accent-primary"
+          checked={hideArchive}
+          onChange={(e) => go({ hideArchive: e.target.checked, showHistorical })}
+        />
+        Без архивных штабелей
+      </label>
+      <label className={box}>
+        <input
+          type="checkbox"
+          className="size-4 accent-primary"
+          checked={showHistorical}
+          onChange={(e) => go({ hideArchive, showHistorical: e.target.checked })}
+        />
+        С историческими штабелями
+      </label>
+    </>
   )
 }
 

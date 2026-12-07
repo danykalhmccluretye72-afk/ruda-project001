@@ -1,11 +1,13 @@
 import { Download } from 'lucide-react'
 import { ArchiveToggle, DayPicker, PrintButton } from '@/components/day-picker'
+import { dailyReportQuery } from '@/lib/daily-query'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { buildDailyReport, percent, type FeedTotals } from '@/lib/daily-report'
-import { requireUser } from '@/lib/session'
+import { canViewSurvey } from '@/lib/roles'
+import { requireViewerPage } from '@/lib/session'
 import { formatShiftDate, getShift, parseShiftKey, shiftHours } from '@/lib/shift'
 import { cn, formatGrade, formatMetal, formatPercent, formatTons } from '@/lib/utils'
 
@@ -44,15 +46,17 @@ function FeedCells({ t, strong }: { t: FeedTotals; strong?: boolean }) {
 export default async function DailyReportPage({
   searchParams,
 }: {
-  searchParams: Promise<{ date?: string; archive?: string }>
+  searchParams: Promise<{ date?: string; archive?: string; hist?: string }>
 }) {
-  await requireUser()
+  const user = await requireViewerPage()
+  const showSurvey = canViewSurvey(user.role)
   const params = await searchParams
   const today = getShift(new Date()).date
   const date = parseShiftKey(params.date, '1')?.date ?? today
-  const hideArchive = params.archive === '0'
-  const query = hideArchive ? '&archive=0' : ''
-  const report = await buildDailyReport(date, { hideArchive })
+  const hideArchive = params.archive !== '1'
+  const showHistorical = params.hist === '1'
+  const query = dailyReportQuery({ hideArchive, showHistorical })
+  const report = await buildDailyReport(date, { hideArchive, includeHistorical: showHistorical })
   const { s1, s2, day } = report.shifts
 
   const bal = report.balanceRows.reduce(
@@ -62,10 +66,11 @@ export default async function DailyReportPage({
       crushedIn: acc.crushedIn + r.crushedIn,
       crushedOut: acc.crushedOut + r.crushedOut,
       fed: acc.fed + r.fed,
+      adjusted: acc.adjusted + r.adjusted,
       closing: acc.closing + r.closing,
       metal: acc.metal + r.closing * r.auGrade,
     }),
-    { opening: 0, received: 0, crushedIn: 0, crushedOut: 0, fed: 0, closing: 0, metal: 0 },
+    { opening: 0, received: 0, crushedIn: 0, crushedOut: 0, fed: 0, adjusted: 0, closing: 0, metal: 0 },
   )
 
   const summary: { label: string; hint: string; t: FeedTotals }[] = [
@@ -83,7 +88,7 @@ export default async function DailyReportPage({
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4 print:hidden">
         <DayPicker path="/daily" value={date} today={today} query={query} />
         <div className="flex flex-wrap items-center gap-2">
-          <ArchiveToggle path="/daily" date={date} hideArchive={hideArchive} />
+          <ArchiveToggle path="/daily" date={date} hideArchive={hideArchive} showHistorical={showHistorical} />
           <PrintButton />
           <Button asChild>
             <a href={`/api/reports/daily?date=${date}${query}`} download>
@@ -199,6 +204,7 @@ export default async function DailyReportPage({
                   <TableHead className="text-right">Дробл. приход</TableHead>
                   <TableHead className="text-right">Дробл. расход</TableHead>
                   <TableHead className="text-right">Подача</TableHead>
+                  {showSurvey ? <TableHead className="text-right">Маркш. замер</TableHead> : null}
                   <TableHead className="text-right">На конец, т</TableHead>
                   <TableHead className="text-right">Au, г/т</TableHead>
                   <TableHead className="text-right">Металл, г</TableHead>
@@ -224,6 +230,11 @@ export default async function DailyReportPage({
                     <TableCell className={num}>
                       <Flow value={-r.fed} />
                     </TableCell>
+                    {showSurvey ? (
+                      <TableCell className={num}>
+                        <Flow value={r.adjusted} />
+                      </TableCell>
+                    ) : null}
                     <TableCell className={cn(num, 'font-semibold')}>{formatTons(r.closing)}</TableCell>
                     <TableCell className={num}>{formatGrade(r.auGrade)}</TableCell>
                     <TableCell className={num}>{formatMetal(r.closing * r.auGrade)}</TableCell>
@@ -246,6 +257,11 @@ export default async function DailyReportPage({
                   <TableCell className={num}>
                     <Flow value={-bal.fed} />
                   </TableCell>
+                  {showSurvey ? (
+                    <TableCell className={num}>
+                      <Flow value={bal.adjusted} />
+                    </TableCell>
+                  ) : null}
                   <TableCell className={cn(num, 'font-semibold')}>{formatTons(bal.closing)}</TableCell>
                   <TableCell className={num}>{formatGrade(bal.closing > 0 ? bal.metal / bal.closing : 0)}</TableCell>
                   <TableCell className={num}>{formatMetal(bal.metal)}</TableCell>

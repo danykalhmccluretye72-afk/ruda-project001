@@ -13,14 +13,14 @@ import {
   getShiftFeedReport,
   getShiftPlan,
 } from '@/lib/queries'
-import { canEdit, canManageKirankan } from '@/lib/roles'
-import { requireUser } from '@/lib/session'
+import { canEdit, canManageKirankan, canViewSurvey } from '@/lib/roles'
+import { requireViewerPage } from '@/lib/session'
 import { getShift, nextShift, parseShiftKey, prevShift } from '@/lib/shift'
 
 export const dynamic = 'force-dynamic'
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ date?: string; shift?: string }> }) {
-  const user = await requireUser()
+  const user = await requireViewerPage()
   const params = await searchParams
   const now = getShift(new Date())
   const current = parseShiftKey(params.date, params.shift) ?? now
@@ -61,8 +61,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
           { key: next, kind: 'next', plan: nextPlan, report: null },
         ]}
       />
-      <BalanceTable balances={balances} canEdit={isNow && canEdit(user.role)} />
-      <KirankanBalanceTable balances={kirankan} canManage={isNow && canManageKirankan(user.role)} />
+      <BalanceTable balances={balances} canEdit={isNow && canEdit(user.role)} showSurvey={canViewSurvey(user.role)} />
+      <KirankanBalanceTable
+        balances={kirankan}
+        canManage={isNow && canManageKirankan(user.role)}
+        showSurvey={canViewSurvey(user.role)}
+      />
     </>
   )
 }

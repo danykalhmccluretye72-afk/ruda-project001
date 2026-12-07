@@ -10,8 +10,19 @@ const tonFormatter = new Intl.NumberFormat('ru-RU', {
   maximumFractionDigits: 1,
 })
 
+/** Округлённый ноль из-за погрешности float (−0,04 → «−0,0») показываем как «0,0». */
+export function noNegativeZero(value: number, digits: number) {
+  const factor = 10 ** digits
+  const rounded = Math.round(value * factor) / factor
+  return rounded === 0 ? 0 : rounded
+}
+
+export function toFixedSafe(value: number, digits: number) {
+  return noNegativeZero(value, digits).toFixed(digits)
+}
+
 export function formatTons(value: number) {
-  return tonFormatter.format(value)
+  return tonFormatter.format(noNegativeZero(value, 1))
 }
 
 const dateTimeFormatter = new Intl.DateTimeFormat('ru-RU', {
@@ -33,13 +44,13 @@ const gradeFormatter = new Intl.NumberFormat('ru-RU', {
 })
 
 export function formatGrade(value: number) {
-  return gradeFormatter.format(value)
+  return gradeFormatter.format(noNegativeZero(value, 2))
 }
 
 const metalFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 
 export function formatMetal(grams: number) {
-  return metalFormatter.format(grams)
+  return metalFormatter.format(noNegativeZero(grams, 0))
 }
 
 const percentFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })

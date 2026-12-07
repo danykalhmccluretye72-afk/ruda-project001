@@ -31,21 +31,23 @@ function sum(a: FeedTotals, b: FeedTotals): FeedTotals {
 
 export async function buildDailyReport(
   date: string,
-  { hideArchive = false }: { hideArchive?: boolean } = {},
+  { hideArchive = false, includeHistorical = false }: { hideArchive?: boolean; includeHistorical?: boolean } = {},
 ): Promise<DailyReport> {
   const k1: ShiftKey = { date, shift: 1 }
   const k2: ShiftKey = { date, shift: 2 }
   const [balances, feed1, feed2, plan1, plan2] = await Promise.all([
-    getDailyBalanceReport(date),
+    getDailyBalanceReport(date, { includeHistorical }),
     getShiftFeedReport(k1),
     getShiftFeedReport(k2),
     getShiftPlan(k1),
     getShiftPlan(k2),
   ])
 
+  // Исторические штабели попадают в balances только при includeHistorical, иначе подача по ним отсекается.
   const names = new Map(balances.map((b) => [b.id, b.name]))
-  const archived = new Set(balances.filter((b) => !b.isActive).map((b) => b.id))
-  const visible = (id: number) => !hideArchive || !archived.has(id)
+  const known = new Set(balances.map((b) => b.id))
+  const archived = new Set(balances.filter((b) => !b.isActive && !b.isHistorical).map((b) => b.id))
+  const visible = (id: number) => known.has(id) && (!hideArchive || !archived.has(id))
   const rows = new Map<number, { s1: FeedTotals; s2: FeedTotals }>()
   const row = (id: number) => {
     let r = rows.get(id)
@@ -58,13 +60,11 @@ export async function buildDailyReport(
     const r = row(l.stockpileId).s1
     r.factT += l.tonnage
     r.metalG += l.metalG
-    if (!names.has(l.stockpileId)) names.set(l.stockpileId, l.stockpileName)
   }
   for (const l of feed2.byStockpile) {
     const r = row(l.stockpileId).s2
     r.factT += l.tonnage
     r.metalG += l.metalG
-    if (!names.has(l.stockpileId)) names.set(l.stockpileId, l.stockpileName)
   }
 
   const feedRows: DailyFeedRow[] = [...rows.entries()]
@@ -83,9 +83,13 @@ export async function buildDailyReport(
     date,
     shifts: { s1, s2, day: sum(s1, s2) },
     feedRows,
-    balanceRows: balances.filter(
-      (r) => r.isActive || (!hideArchive && (r.opening !== 0 || r.closing !== 0)),
-    ),
+    balanceRows: balances.filter((r) => {
+      const hasMovement =
+        r.received !== 0 || r.crushedIn !== 0 || r.crushedOut !== 0 || r.fed !== 0 || r.adjusted !== 0
+      const hasData = hasMovement || r.opening !== 0 || r.closing !== 0
+      if (r.isHistorical) return hasMovement
+      return r.isActive || (!hideArchive && hasData)
+    }),
   }
 }
 

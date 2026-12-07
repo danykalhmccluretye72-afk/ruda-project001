@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { oreFeeds, shiftClosureLines, shiftClosures, stockpiles } from '@/lib/db/schema'
+import { processingFeed } from '@/lib/feed-kinds'
 import { formatShift, parseShiftKey, shiftBounds, type ShiftKey } from '@/lib/shift'
 import { assertOperator } from '@/lib/session'
 import { formatTons } from '@/lib/utils'
@@ -22,7 +23,7 @@ async function getShiftFeedByPile(key: ShiftKey) {
       metal: sql<string>`coalesce(sum(${oreFeeds.bucketCount} * ${oreFeeds.bucketWeightT} * ${oreFeeds.auGrade}), 0)`,
     })
     .from(oreFeeds)
-    .where(and(eq(oreFeeds.shiftDate, key.date), eq(oreFeeds.shiftNo, key.shift)))
+    .where(and(processingFeed, eq(oreFeeds.shiftDate, key.date), eq(oreFeeds.shiftNo, key.shift)))
     .groupBy(oreFeeds.stockpileId)
     .orderBy(asc(oreFeeds.stockpileId))
   return rows
@@ -70,6 +71,15 @@ export async function saveShiftClosure(_prev: ActionState, formData: FormData): 
 
   if (diff > EPS) {
     if (fedT <= 0) return { ok: false, message: 'За смену нет подачи — не по чему распределить досписание' }
+    let rest = diff
+    lines = feed.map((f, i) => {
+      const delta = i === feed.length - 1 ? round3(rest) : round3((diff * f.tonnage) / fedT)
+      rest -= delta
+      return { stockpileId: f.stockpileId, deltaT: delta, auGrade: f.tonnage > 0 ? f.metal / f.tonnage : 0 }
+    })
+  } else if (diff < -EPS && formData.get('surplusMode') === 'block') {
+    // Блок в блок: излишек возвращается в исходные штабели пропорционально подаче, со своим содержанием.
+    if (fedT <= 0) return { ok: false, message: 'За смену нет подачи — некуда вернуть излишек' }
     let rest = diff
     lines = feed.map((f, i) => {
       const delta = i === feed.length - 1 ? round3(rest) : round3((diff * f.tonnage) / fedT)
@@ -126,7 +136,9 @@ export async function saveShiftClosure(_prev: ActionState, formData: FormData): 
     diff > EPS
       ? `досписано ${formatTons(diff)} т со штабелей`
       : diff < -EPS
-        ? `излишек ${formatTons(-diff)} т направлен в целевой штабель`
+        ? targetStockpileId
+          ? `излишек ${formatTons(-diff)} т направлен в целевой штабель`
+          : `излишек ${formatTons(-diff)} т возвращён в исходные штабели`
         : 'расхождения нет'
   return { ok: true, message: `Смена закрыта (${formatShift(key)}): ${result}` }
 }

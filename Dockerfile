@@ -24,6 +24,8 @@ ENV NODE_ENV=production \
 RUN addgroup -S nodejs && adduser -S nextjs -G nodejs
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+# Fonts for the Telegram shift report image are read from disk at runtime.
+COPY --from=builder --chown=nextjs:nodejs /app/assets ./assets
 USER nextjs
 EXPOSE 3000
 CMD ["node", "server.js"]

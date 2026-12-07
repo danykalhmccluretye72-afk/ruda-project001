@@ -35,7 +35,7 @@ export function BalanceSummary({ balances, shift, report, plan }: Props) {
         <CardContent className="flex flex-col gap-2 p-5">
           <div className="flex items-center justify-between gap-2">
             <p className="text-sm text-muted-foreground">Остаток на складе</p>
-            <Layers className="size-4 text-primary" aria-hidden="true" />
+            <Layers className="size-4 text-muted-foreground" aria-hidden="true" />
           </div>
           <p className="font-mono text-2xl font-semibold tabular-nums">{formatTons(stock)} т</p>
           <p className="text-xs text-muted-foreground">
@@ -48,7 +48,7 @@ export function BalanceSummary({ balances, shift, report, plan }: Props) {
         <CardContent className="flex flex-col gap-2 p-5">
           <div className="flex items-center justify-between gap-2">
             <p className="text-sm text-muted-foreground">Металл на складе</p>
-            <Gem className="size-4 text-primary" aria-hidden="true" />
+            <Gem className="size-4 text-muted-foreground" aria-hidden="true" />
           </div>
           <p className="font-mono text-2xl font-semibold tabular-nums">{formatMetal(stockMetal)} г</p>
           <p className="text-xs text-muted-foreground">по текущему содержанию штабелей</p>
@@ -59,7 +59,7 @@ export function BalanceSummary({ balances, shift, report, plan }: Props) {
         <CardContent className="flex flex-col gap-2 p-5">
           <div className="flex items-center justify-between gap-2">
             <p className="text-sm text-muted-foreground">Подано за текущую смену</p>
-            <ArrowUpFromLine className="size-4 text-destructive" aria-hidden="true" />
+            <ArrowUpFromLine className="size-4 text-muted-foreground" aria-hidden="true" />
           </div>
           <p className="font-mono text-2xl font-semibold tabular-nums">{formatTons(report.tonnage)} т</p>
           <p className="text-xs text-muted-foreground">
