@@ -11,10 +11,7 @@ export type NarrativeSection = { title: string; lines: NarrativeLine[] }
 export type NarrativeGroup = { title: string; sections: NarrativeSection[] }
 export type Narrative = { title: string; groups: NarrativeGroup[] }
 
-const FEED_KIND_LABELS: Record<string, string> = {
-  process: 'в переработку',
-  cone_out: 'с конуса дробления',
-}
+const isProcessing = (kind: string) => kind === 'process' || kind === 'crush_process'
 
 const time = (at: Date) => toKhvInputValue(at).slice(11, 16)
 const signed = (t: number) => `${t > 0 ? '+' : t < 0 ? '−' : ''}${formatTons(Math.abs(t))} т`
@@ -167,7 +164,7 @@ function planHeadline(label: string, rows: PlanRow[]) {
 
 function shiftSections(d: ShiftData): NarrativeSection[] {
   const sections: NarrativeSection[] = []
-  const process = d.feeds.filter((f) => f.kind === 'process')
+  const process = d.feeds.filter((f) => isProcessing(f.kind))
   const fedT = process.reduce((s, f) => s + f.tons, 0)
   const fedMetal = process.reduce((s, f) => s + f.metal, 0)
   const fedBuckets = process.reduce((s, f) => s + f.buckets, 0)
@@ -209,8 +206,15 @@ function shiftSections(d: ShiftData): NarrativeSection[] {
   } else {
     feedLines.push({ text: 'Подачи в переработку не было.', tone: 'muted' })
   }
-  for (const k of sumBy(d.feeds.filter((f) => f.kind !== 'process'), (f) => f.kind, (f) => f)) {
-    feedLines.push({ text: `Подача ${FEED_KIND_LABELS[k.name] ?? k.name}: ${formatTons(k.tons)} т.` })
+  const tonsOf = (kind: string) => d.feeds.filter((f) => f.kind === kind).reduce((s, f) => s + f.tons, 0)
+  const bunkerT = tonsOf('crush_feed')
+  const coneT = tonsOf('cone_out')
+  const crushedT = tonsOf('crush_process')
+  if (bunkerT > 0 || coneT > 0) {
+    feedLines.push({ text: 'Через дробилку (пульт погрузчика):', tone: 'muted' })
+    feedLines.push({ text: `Загружено в бункер дробилки со штабелей — ${formatTons(bunkerT)} т`, indent: true })
+    feedLines.push({ text: `Снято с конуса дроблёной руды — ${formatTons(coneT)} т`, indent: true })
+    feedLines.push({ text: `Ушло в переработку (бункер − конус) — ${formatTons(crushedT)} т, учтено в подаче выше`, indent: true })
   }
   sections.push({ title: 'Подача в переработку', lines: feedLines })
 
@@ -317,7 +321,7 @@ export async function buildShiftNarrative(key: ShiftKey): Promise<Narrative> {
 
 export async function buildDayNarrative(date: string): Promise<Narrative> {
   const shifts = await Promise.all([loadShift({ date, shift: 1 }), loadShift({ date, shift: 2 })])
-  const fed = shifts.flatMap((s) => s.feeds.filter((f) => f.kind === 'process'))
+  const fed = shifts.flatMap((s) => s.feeds.filter((f) => isProcessing(f.kind)))
   const fedT = fed.reduce((s, f) => s + f.tons, 0)
   const fedMetal = fed.reduce((s, f) => s + f.metal, 0)
   const planT = shifts.reduce((s, d) => s + d.plan.reduce((a, r) => a + r.plannedT, 0), 0)
