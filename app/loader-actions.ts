@@ -8,10 +8,11 @@ import { crushingPlanTargets, loaders, oreFeeds, stockpiles } from '@/lib/db/sch
 import { syncLoaderCrushing } from '@/lib/loader-crushing'
 import { SWITCH_REASON_MAX, SWITCH_REASON_MIN, swapToAltPlan } from '@/lib/plan-switch'
 import { assertLoaderOperator, assertOperator } from '@/lib/session'
-import { getShift, parseShiftKey } from '@/lib/shift'
+import { formatShift, getShift, parseShiftKey } from '@/lib/shift'
 import { formatTons } from '@/lib/utils'
 import { bucketWeightFor, missingBucketDataMessage } from '@/lib/bucket'
 import { toLoader } from '@/lib/queries'
+import { audited } from '@/lib/audit-log'
 
 export type LoaderActionState = { ok: boolean; message: string }
 
@@ -26,7 +27,11 @@ export async function loaderSwitchToAltPlan(reason: string): Promise<LoaderActio
   const switched = await swapToAltPlan(getShift(new Date()), { userName: user.name ?? user.email ?? null, reason: text })
   if (!switched) return { ok: false, message: 'Альтернативная шихта на эту смену не задана' }
   revalidatePath('/', 'layout')
-  return { ok: true, message: 'Пульт работает по альтернативной шихте' }
+  return audited(
+    'loader',
+    { ok: true, message: 'Пульт работает по альтернативной шихте' },
+    `Пульт перешёл на альтернативную шихту. Причина: ${text}`,
+  )
 }
 
 /** Записать один ковш в подачу текущей смены. */
@@ -77,7 +82,11 @@ export async function recordBucket(stockpileId: number, loaderId: number): Promi
     note: 'Погрузчик: ковш',
   })
   revalidatePath('/', 'layout')
-  return { ok: true, message: `Ковш из «${pile.name}» записан` }
+  return audited(
+    'loader',
+    { ok: true, message: `Ковш из «${pile.name}» записан` },
+    `Ковш ${formatTons(weight)} т из «${pile.name}», погрузчик «${loader.name}»`,
+  )
 }
 
 /** Отменить последний ковш этого погрузчика в текущей смене. */
@@ -106,7 +115,7 @@ export async function undoLastBucket(loaderId: number): Promise<LoaderActionStat
 
   await db.delete(oreFeeds).where(eq(oreFeeds.id, last.id))
   revalidatePath('/', 'layout')
-  return { ok: true, message: `Ковш из «${last.name ?? 'штабеля'}» отменён` }
+  return audited('loader', { ok: true, message: `Ковш из «${last.name ?? 'штабеля'}» отменён` })
 }
 
 async function loadPileAndLoader(stockpileId: number, loaderId: number) {
@@ -165,10 +174,14 @@ async function recordCrushingBucket(
     await syncLoaderCrushing(tx, shift)
   })
   revalidatePath('/', 'layout')
-  return {
-    ok: true,
-    message: kind === 'crush_feed' ? `Подача на дробление из «${pile.name}» записана` : `Съём с конуса на «${pile.name}» записан`,
-  }
+  return audited(
+    'crushing',
+    {
+      ok: true,
+      message: kind === 'crush_feed' ? `Подача на дробление из «${pile.name}» записана` : `Съём с конуса на «${pile.name}» записан`,
+    },
+    `${kind === 'crush_feed' ? `Подача на дробление из «${pile.name}»` : `Съём с конуса на «${pile.name}»`}: ковш ${formatTons(weight)} т, погрузчик «${loader.name}»`,
+  )
 }
 
 export async function recordCrushFeed(stockpileId: number, loaderId: number): Promise<LoaderActionState> {
@@ -261,7 +274,11 @@ export async function editShiftCrushing(
     await syncLoaderCrushing(tx, key)
   })
   revalidatePath('/', 'layout')
-  return { ok: true, message: `Скорректировано: ${formatTons(buckets * weight)} т, дробление пересчитано` }
+  return audited(
+    'crushing',
+    { ok: true, message: `Скорректировано: ${formatTons(buckets * weight)} т, дробление пересчитано` },
+    `Корректировка ${kind === 'crush_feed' ? 'подачи на дробление' : 'съёма с конуса'}, ${formatShift(key)}: ${buckets} ковш. × ${formatTons(weight)} т = ${formatTons(buckets * weight)} т`,
+  )
 }
 
 /** Отменить последнюю подачу на дробление или съём с конуса этого погрузчика в текущей смене. */
@@ -292,8 +309,8 @@ export async function undoLastCrushing(loaderId: number): Promise<LoaderActionSt
     await syncLoaderCrushing(tx, shift)
   })
   revalidatePath('/', 'layout')
-  return {
+  return audited('crushing', {
     ok: true,
-    message: last.kind === 'crush_feed' ? `Подача из «${last.name ?? 'штабеля'}» отменена` : 'Съём с конуса отменён',
-  }
+    message: last.kind === 'crush_feed' ? `Подача на дробление из «${last.name ?? 'штабеля'}» отменена` : 'Съём с конуса отменён',
+  })
 }

@@ -17,6 +17,7 @@ import {
   LayoutGrid,
   LogOut,
   Mountain,
+  ScrollText,
   Settings,
   Truck,
   Users,
@@ -58,6 +59,7 @@ const groups: { title: string; links: NavLink[] }[] = [
     title: 'Администрирование',
     links: [
       { href: '/admin/users', label: 'Пользователи', icon: Users, roles: ['admin'] },
+      { href: '/admin/audit', label: 'История изменений', icon: ScrollText, roles: ['admin'] },
       { href: '/admin/errors', label: 'Журнал ошибок', icon: TriangleAlert, roles: ['admin'] },
     ],
   },
