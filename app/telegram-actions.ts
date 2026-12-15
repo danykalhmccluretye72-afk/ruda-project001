@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import type { ActionState } from '@/app/actions'
+import { audited, recordAudit } from '@/lib/audit-log'
 import { assertAdmin } from '@/lib/session'
 import { normalizeProxyUrl, saveTelegramSettings, telegramTransport } from '@/lib/telegram/config'
 import { sendShiftReportNow } from '@/lib/telegram/dispatch'
@@ -86,7 +87,11 @@ export async function updateTelegramSettings(_prev: ActionState, formData: FormD
     return { ok: false, message: 'Не удалось сохранить настройки Telegram' }
   }
   revalidatePath('/settings')
-  return { ok: true, message: 'Настройки Telegram сохранены' }
+  return audited(
+    'settings',
+    { ok: true, message: 'Настройки Telegram сохранены' },
+    `Изменены настройки Telegram: отправка ${rest.enabled ? 'включена' : 'выключена'}, задержка ${rest.delayMin} мин${token ? ', токен бота заменён' : ''}${proxyUrl ? ', прокси заменён' : clearProxy ? ', прокси убран' : ''}`,
+  )
 }
 
 export async function checkTelegramConnectionNow(): Promise<ConnectionCheck> {
@@ -103,6 +108,7 @@ export async function sendTelegramReportNow(): Promise<{ ok: true } | { ok: fals
   try {
     await sendShiftReportNow()
     revalidatePath('/settings')
+    await recordAudit('settings', 'Отчёт смены отправлен в Telegram вручную')
     return { ok: true }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Не удалось отправить отчёт' }

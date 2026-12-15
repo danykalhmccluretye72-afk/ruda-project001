@@ -9,6 +9,7 @@ import { kirankanAdjustments, kirankanReceipts, kirankanShipments, kirankanStock
 import { assertKirankan } from '@/lib/session'
 import { fromKhvInputValue } from '@/lib/shift'
 import { formatTons } from '@/lib/utils'
+import { audited, recordAudit } from '@/lib/audit-log'
 
 const optionalText = z
   .string()
@@ -97,7 +98,11 @@ export async function addKirankanStockpile(_prev: ActionState, formData: FormDat
     return { ok: false, message: 'Штабель с таким названием уже существует' }
   }
   revalidateAll()
-  return { ok: true, message: `Штабель «${data.name}» создан` }
+  return audited(
+    'kirankan',
+    { ok: true, message: `Штабель «${data.name}» создан` },
+    `Создан штабель «${data.name}»: ${formatTons(data.initialTonnage)} т, ${data.auGrade} г/т`,
+  )
 }
 
 export async function updateKirankanStockpile(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -114,7 +119,11 @@ export async function updateKirankanStockpile(_prev: ActionState, formData: Form
     return { ok: false, message: 'Штабель с таким названием уже существует' }
   }
   revalidateAll()
-  return { ok: true, message: 'Штабель обновлён' }
+  return audited(
+    'kirankan',
+    { ok: true, message: 'Штабель обновлён' },
+    `Изменён штабель «${data.name}»: ${data.auGrade} г/т`,
+  )
 }
 
 export async function deleteKirankanStockpile(id: number, confirmName: string): Promise<ActionState> {
@@ -124,7 +133,7 @@ export async function deleteKirankanStockpile(id: number, confirmName: string): 
   if (confirmName.trim() !== pile.name) return { ok: false, message: 'Название не совпадает' }
   await db.delete(kirankanStockpiles).where(eq(kirankanStockpiles.id, id))
   revalidateAll()
-  return { ok: true, message: `Штабель «${pile.name}» удалён` }
+  return audited('kirankan', { ok: true, message: `Штабель «${pile.name}» удалён` })
 }
 
 /** В историю — только при нулевом остатке, чтобы не искажать общие итоги. */
@@ -141,7 +150,7 @@ export async function moveKirankanToHistory(id: number): Promise<ActionState> {
   }
   await db.update(kirankanStockpiles).set({ isHistorical: true }).where(eq(kirankanStockpiles.id, id))
   revalidateAll()
-  return { ok: true, message: `«${pile.name}» убран в историю` }
+  return audited('kirankan', { ok: true, message: `«${pile.name}» убран в историю` })
 }
 
 export async function restoreKirankanFromHistory(id: number): Promise<ActionState> {
@@ -153,7 +162,7 @@ export async function restoreKirankanFromHistory(id: number): Promise<ActionStat
     .returning({ name: kirankanStockpiles.name })
   if (!pile) return { ok: false, message: 'Штабель не найден' }
   revalidateAll()
-  return { ok: true, message: `«${pile.name}» возвращён в оборот` }
+  return audited('kirankan', { ok: true, message: `«${pile.name}» возвращён из истории в оборот` })
 }
 
 /* ---------- Поступление и отгрузка ---------- */
@@ -172,10 +181,15 @@ export async function addKirankanReceipt(_prev: ActionState, formData: FormData)
   const parsed = movementSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return fail(parsed.error)
   const data = parsed.data
-  if (!(await getPile(data.stockpileId))) return { ok: false, message: 'Штабель не найден' }
+  const pile = await getPile(data.stockpileId)
+  if (!pile) return { ok: false, message: 'Штабель не найден' }
   await db.insert(kirankanReceipts).values({ ...data, netWeightT: data.netWeightT.toFixed(3) })
   revalidateAll()
-  return { ok: true, message: `Поступление ${formatTons(data.netWeightT)} т записано` }
+  return audited(
+    'kirankan',
+    { ok: true, message: `Поступление ${formatTons(data.netWeightT)} т записано` },
+    `Поступление ${formatTons(data.netWeightT)} т на «${pile.name}»${data.truckNumber ? `, машина ${data.truckNumber}` : ''}`,
+  )
 }
 
 export async function addKirankanShipment(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -193,7 +207,11 @@ export async function addKirankanShipment(_prev: ActionState, formData: FormData
     .insert(kirankanShipments)
     .values({ ...data, netWeightT: data.netWeightT.toFixed(3), auGrade: pile.auGrade })
   revalidateAll()
-  return { ok: true, message: `Отгрузка ${formatTons(data.netWeightT)} т на Перевальное записана` }
+  return audited(
+    'kirankan',
+    { ok: true, message: `Отгрузка ${formatTons(data.netWeightT)} т на Перевальное записана` },
+    `Отгрузка ${formatTons(data.netWeightT)} т из «${pile.name}» на Перевальное${data.truckNumber ? `, машина ${data.truckNumber}` : ''}`,
+  )
 }
 
 /* ---------- Корректировка остатка ---------- */
@@ -209,7 +227,8 @@ export async function adjustKirankanBalance(_prev: ActionState, formData: FormDa
   const parsed = adjustSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return fail(parsed.error)
   const data = parsed.data
-  if (!(await getPile(data.stockpileId))) return { ok: false, message: 'Штабель не найден' }
+  const pile = await getPile(data.stockpileId)
+  if (!pile) return { ok: false, message: 'Штабель не найден' }
   const delta = Math.round((data.actualT - (await getPileBalance(data.stockpileId))) * 1000) / 1000
   if (delta === 0) return { ok: true, message: 'Остаток не изменился' }
   await db.insert(kirankanAdjustments).values({
@@ -218,7 +237,11 @@ export async function adjustKirankanBalance(_prev: ActionState, formData: FormDa
     note: data.note ?? 'Корректировка остатка',
   })
   revalidateAll()
-  return { ok: true, message: `Остаток установлен: ${formatTons(data.actualT)} т` }
+  return audited(
+    'kirankan',
+    { ok: true, message: `Остаток установлен: ${formatTons(data.actualT)} т` },
+    `Остаток «${pile.name}» установлен: ${formatTons(data.actualT)} т (${delta > 0 ? '+' : ''}${formatTons(delta)} т)`,
+  )
 }
 
 /* ---------- Удаление записей журнала ---------- */
@@ -234,6 +257,10 @@ export async function deleteKirankanEntry(formData: FormData) {
   const id = z.coerce.number().int().positive().parse(formData.get('id'))
   const kind = z.enum(['receipt', 'shipment', 'adjustment']).parse(formData.get('kind'))
   const table = tables[kind]
-  await db.delete(table).where(eq(table.id, id))
+  const deleted = await db.delete(table).where(eq(table.id, id)).returning({ id: table.id })
   revalidateAll()
+  if (deleted.length > 0) {
+    const label = { receipt: 'поступления', shipment: 'отгрузки', adjustment: 'корректировки' }[kind]
+    await recordAudit('kirankan', `Удалена запись ${label} в журнале Киранкана`)
+  }
 }

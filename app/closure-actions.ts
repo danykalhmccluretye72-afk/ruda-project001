@@ -10,6 +10,7 @@ import { formatShift, parseShiftKey, shiftBounds, type ShiftKey } from '@/lib/sh
 import { assertOperator } from '@/lib/session'
 import { formatTons } from '@/lib/utils'
 import type { ActionState } from './actions'
+import { audited, recordAudit } from '@/lib/audit-log'
 
 const EPS = 0.0005
 
@@ -140,18 +141,20 @@ export async function saveShiftClosure(_prev: ActionState, formData: FormData): 
           ? `излишек ${formatTons(-diff)} т направлен в целевой штабель`
           : `излишек ${formatTons(-diff)} т возвращён в исходные штабели`
         : 'расхождения нет'
-  return { ok: true, message: `Смена закрыта (${formatShift(key)}): ${result}` }
+  return audited('closing', { ok: true, message: `Смена закрыта (${formatShift(key)}): ${result}` })
 }
 
 export async function deleteShiftClosure(formData: FormData) {
   await assertOperator()
   const key = parseShiftKey(String(formData.get('date') ?? ''), String(formData.get('shift') ?? ''))
   if (!key) return
-  await db
+  const deleted = await db
     .delete(shiftClosures)
     .where(and(eq(shiftClosures.shiftDate, key.date), eq(shiftClosures.shiftNo, key.shift)))
+    .returning({ id: shiftClosures.id })
   await db.execute(
     sql`delete from shift_closure_lines l where not exists (select 1 from shift_closures c where c.id = l.closure_id)`,
   )
   revalidatePath('/', 'layout')
+  if (deleted.length > 0) await recordAudit('closing', `Отменено закрытие смены: ${formatShift(key)}`)
 }
