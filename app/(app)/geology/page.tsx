@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import { PageHeader } from '@/components/page-header'
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { getBalances, getKirankanBalances } from '@/lib/queries'
-import { requireViewerPage } from '@/lib/session'
+import { requireGeologyViewerPage } from '@/lib/session'
 import { getShift } from '@/lib/shift'
 import { formatTons, toFixedSafe } from '@/lib/utils'
 
@@ -60,7 +60,7 @@ function GradeTable({ title, rows }: { title: string; rows: Row[] }) {
 }
 
 export default async function GeologyPage() {
-  await requireViewerPage()
+  await requireGeologyViewerPage()
   const [perevalnoe, kirankan] = await Promise.all([getBalances(), getKirankanBalances(getShift(new Date()))])
 
   return (

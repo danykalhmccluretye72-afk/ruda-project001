@@ -13,6 +13,7 @@ export const AUDIT_KINDS = {
   stockpiles: 'Штабели',
   loaders: 'Погрузчики',
   kirankan: 'Киранкан',
+  geology: 'Геология',
   users: 'Пользователи',
   settings: 'Настройки',
 } as const
