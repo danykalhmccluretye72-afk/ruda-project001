@@ -1,7 +1,7 @@
 'use client'
 
 import { useActionState, useCallback, useState } from 'react'
-import { Pencil } from 'lucide-react'
+import { Lock, Pencil } from 'lucide-react'
 import { saveStage, type GeoActionState } from '@/app/geology-actions'
 import { Button } from '@/components/ui/button'
 import {
@@ -42,10 +42,24 @@ export function StageEditDialog({
   const wasReady = record?.status === 'ready'
   const id = (k: string) => `st${stage.id}-${k}`
 
+  if (locked) {
+    const hint = 'Блок подтверждён. Чтобы изменить этап, снимите подтверждение.'
+    return (
+      <span
+        role="img"
+        aria-label={`Этап ${stage.id}: ${hint}`}
+        title={hint}
+        className="inline-flex size-8 shrink-0 items-center justify-center text-muted-foreground/60"
+      >
+        <Lock className="size-4" aria-hidden />
+      </span>
+    )
+  }
+
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label={`Редактировать этап ${stage.id}`} disabled={locked}>
+        <Button variant="ghost" size="icon-sm" aria-label={`Редактировать этап ${stage.id}`}>
           <Pencil />
         </Button>
       </DialogTrigger>
