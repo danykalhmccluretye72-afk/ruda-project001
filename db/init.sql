@@ -225,3 +225,54 @@ CREATE TABLE IF NOT EXISTS monthly_plans (
   au_grade numeric(10,3) NOT NULL,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Геология: эксплуатационные блоки
+CREATE TABLE IF NOT EXISTS geo_blocks (
+  id serial PRIMARY KEY,
+  code text NOT NULL UNIQUE,
+  area text NOT NULL,
+  period_from date,
+  period_to date,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  created_by text,
+  confirmed_at timestamptz,
+  confirmed_by text,
+  CHECK (period_from IS NULL OR period_to IS NULL OR period_from <= period_to)
+);
+CREATE TABLE IF NOT EXISTS geo_stage_records (
+  block_id integer NOT NULL REFERENCES geo_blocks(id) ON DELETE CASCADE,
+  stage smallint NOT NULL CHECK (stage BETWEEN 1 AND 7),
+  status text NOT NULL DEFAULT 'empty' CHECK (status IN ('empty','in_progress','ready','attention')),
+  au_grade numeric(10,3) CHECK (au_grade >= 0),
+  ag_grade numeric(10,3) CHECK (ag_grade >= 0),
+  tonnage_t numeric(14,3) CHECK (tonnage_t >= 0),
+  sample_count integer CHECK (sample_count >= 0),
+  responsible text,
+  measured_on date,
+  source text,
+  comment text,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  updated_by text,
+  PRIMARY KEY (block_id, stage)
+);
+CREATE TABLE IF NOT EXISTS geo_comments (
+  id bigserial PRIMARY KEY,
+  block_id integer NOT NULL REFERENCES geo_blocks(id) ON DELETE CASCADE,
+  stage smallint CHECK (stage BETWEEN 1 AND 7),
+  body text NOT NULL,
+  author text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS geo_comments_block_idx ON geo_comments (block_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS geo_history (
+  id bigserial PRIMARY KEY,
+  block_id integer NOT NULL REFERENCES geo_blocks(id) ON DELETE CASCADE,
+  stage smallint,
+  at timestamptz NOT NULL DEFAULT now(),
+  user_name text NOT NULL,
+  action text NOT NULL,
+  field text,
+  old_value text,
+  new_value text
+);
+CREATE INDEX IF NOT EXISTS geo_history_block_idx ON geo_history (block_id, at DESC);

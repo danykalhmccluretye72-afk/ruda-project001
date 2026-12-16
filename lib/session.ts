@@ -2,7 +2,9 @@ import 'server-only'
 import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { auth } from '@/lib/auth'
-import { canEdit, canManageKirankan, canUseLoaderConsole, normalizeRole } from '@/lib/roles'
+import { canEdit, canManageKirankan, canUseGeologyBlocks, canUseLoaderConsole, normalizeRole } from '@/lib/roles'
+
+export const GEOLOGIST_HOME = '/geology/blocks'
 
 export async function getSession() {
   return auth.api.getSession({ headers: await headers() })
@@ -19,6 +21,27 @@ export async function requireUser() {
 export async function requireViewerPage() {
   const user = await requireUser()
   if (user.role === 'loader') redirect('/loader')
+  if (user.role === 'geologist') redirect(GEOLOGIST_HOME)
+  return user
+}
+
+/** For the grade overview: read-only roles plus the geologist. */
+export async function requireGeologyViewerPage() {
+  const user = await requireUser()
+  if (user.role === 'loader') redirect('/loader')
+  return user
+}
+
+/** For the exploitation-block module: geologist only. */
+export async function requireGeologistPage() {
+  const user = await requireUser()
+  if (!canUseGeologyBlocks(user.role)) redirect(user.role === 'loader' ? '/loader' : '/')
+  return user
+}
+
+export async function assertGeologist() {
+  const user = await assertUser()
+  if (!canUseGeologyBlocks(user.role)) throw new Error('Недостаточно прав')
   return user
 }
 

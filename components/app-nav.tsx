@@ -6,6 +6,7 @@ import { useTransition } from 'react'
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
+  Boxes,
   CalendarClock,
   ClipboardCheck,
   ClipboardList,
@@ -53,7 +54,10 @@ const groups: { title: string; links: NavLink[] }[] = [
   },
   {
     title: 'Геология',
-    links: [{ href: '/geology', label: 'Содержания', icon: Gem, roles: ['info', 'user', 'kirankan', 'admin'] }],
+    links: [
+      { href: '/geology/blocks', label: 'Эксплуатационные блоки', icon: Boxes, roles: ['geologist'] },
+      { href: '/geology', label: 'Содержания', icon: Gem, roles: ['info', 'user', 'kirankan', 'admin', 'geologist'] },
+    ],
   },
   {
     title: 'Администрирование',
@@ -75,6 +79,10 @@ export function AppNav({ user }: { user: NavUser }) {
     .map((g) => ({ ...g, links: g.links.filter((l) => l.roles.includes(user.role)) }))
     .filter((g) => g.links.length > 0)
   const compact = user.role === 'loader'
+  const activeHref = visibleGroups
+    .flatMap((g) => g.links.map((l) => l.href))
+    .filter((href) => (href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`)))
+    .sort((a, b) => b.length - a.length)[0]
 
   function handleSignOut() {
     startTransition(async () => {
@@ -105,7 +113,7 @@ export function AppNav({ user }: { user: NavUser }) {
                 </p>
                 <ul className="flex gap-1 md:flex-col">
                   {group.links.map(({ href, label, icon: Icon }) => {
-                    const active = href === '/' ? pathname === '/' : pathname.startsWith(href)
+                    const active = href === activeHref
                     return (
                       <li key={href}>
                         <Link

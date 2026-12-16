@@ -1,4 +1,4 @@
-export type Role = 'admin' | 'user' | 'kirankan' | 'loader' | 'info'
+export type Role = 'admin' | 'user' | 'kirankan' | 'loader' | 'info' | 'geologist'
 
 export const ROLE_LABELS: Record<Role, string> = {
   admin: 'Администратор',
@@ -6,6 +6,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   kirankan: 'Оператор Киранкан',
   loader: 'Погрузчик',
   info: 'Инфо',
+  geologist: 'Геолог',
 }
 
 export const ROLE_DESCRIPTIONS: Record<Role, string> = {
@@ -14,6 +15,12 @@ export const ROLE_DESCRIPTIONS: Record<Role, string> = {
   kirankan: 'Оператор Киранкан — остатки и управление штабелями Киранкана',
   loader: 'Погрузчик — только задание шихты ковшами на текущую смену',
   info: 'Инфо — только просмотр остатков',
+  geologist: 'Геолог — раздел «Геология»: эксплуатационные блоки и содержания',
+}
+
+/** Контроль эксплуатационных блоков — только для роли «Геолог». */
+export function canUseGeologyBlocks(role: Role) {
+  return role === 'geologist'
 }
 
 /** Ввод данных и управление штабелями Перевального. */
@@ -37,5 +44,11 @@ export function canViewSurvey(role: Role) {
 }
 
 export function normalizeRole(value: unknown): Role {
-  return value === 'admin' || value === 'info' || value === 'kirankan' || value === 'loader' ? value : 'user'
+  return value === 'admin' ||
+    value === 'info' ||
+    value === 'kirankan' ||
+    value === 'loader' ||
+    value === 'geologist'
+    ? value
+    : 'user'
 }
